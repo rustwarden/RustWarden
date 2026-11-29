@@ -9,7 +9,7 @@ use super::alerts::AlertKind;
 use super::asn;
 use super::db::{AppRecord, BASE_ALERTED, BASE_LEARNED, BASE_NORMAL, BaselineItem, Db};
 use super::geo::Geo;
-use super::store::{Shared, Urgency};
+use super::store::{Shared, Urgency, lock};
 use crate::clock;
 use crate::data::StatusNote;
 use crate::settings::{NetInfoSource, Settings};
@@ -35,8 +35,14 @@ const DIM_VOLUME: &str = "volume";
 const DIM_DOMAIN: &str = "domain";
 const KV_CURSOR: &str = "baseline_cursor";
 const KV_ASN_CURSOR: &str = "baseline_asn_cursor";
-/// Unix time the baseline was switched on, "0" while it is off.
+/// Unix time the baseline was first switched on (kept while it is off); "0" or missing before that and after a reset.
 const KV_SINCE: &str = "baseline_since";
+/// Unix time the baseline was switched off, while it is off after having been on; empty otherwise.
+const KV_OFF_AT: &str = "baseline_off_at";
+/// Earlier pauses as "start-end" pairs separated by commas: time that doesn't count toward learning.
+const KV_PAUSES: &str = "baseline_pauses";
+/// Left off for longer than this, the baseline starts over.
+const FORGET_AFTER: i64 = 30 * DAY;
 /// How many known values an alert names as "usual".
 const USUAL_SHOWN: usize = 4;
 /// A program with at least this many usual domains (a browser, say) only logs new ones quietly.
@@ -167,20 +173,17 @@ struct Worker {
     asn: Arc<asn::Resolver>,
     /// Scans each unanswered address has held the network cursor back for.
     asn_waits: HashMap<String, u32>,
-    /// When the baseline was switched on (0 while it is off); None until read from the database.
-    since: Option<i64>,
+    /// When the baseline was first switched on, and the pauses since; both read from the database each tick.
+    since: i64,
+    pauses: Vec<(i64, i64)>,
 }
 
 impl Worker {
     fn tick(&mut self, s: &Settings) {
         let now = clock::now_unix();
-        if self.since.is_none_or(|t| t == 0) {
-            let (since, store) = switched_on_at(self.db.kv_get(KV_SINCE).as_deref(), now);
-            if store {
-                let _ = self.db.kv_set(KV_SINCE, &since.to_string());
-            }
-            self.since = Some(since);
-        }
+        // A failure (a locked database) leaves everything for the next tick: pruning before the pause is accounted for would lose items.
+        let Ok((since, pauses)) = switch_on(&self.db, now) else { return };
+        (self.since, self.pauses) = (since, pauses);
         if !self.shared.state().etw {
             self.shared.set_note("baseline", Some(StatusNote::warn("Behaviour baseline is paused: per-program traffic isn't being measured (run as administrator).")));
             return;
@@ -203,17 +206,11 @@ impl Worker {
 
     /// Whether `app` is still learning: what it does is logged quietly and counts as usual. The learning
     /// period starts when the program first appeared or when the baseline was switched on, whichever is later,
-    /// so switching it on doesn't raise an alert for everything long-known programs ever did.
+    /// so switching it on doesn't raise an alert for everything long-known programs ever did. Time the
+    /// baseline was off doesn't count.
     fn learning(&self, app: &AppRecord, now: i64, s: &Settings) -> bool {
-        learning(app.first_seen.max(self.since.unwrap_or(0)), now, s.baseline_learn_days)
-    }
-
-    /// The baseline was switched off: the next switch-on starts a new learning period.
-    fn switched_off(&mut self) {
-        if self.since != Some(0) {
-            let _ = self.db.kv_set(KV_SINCE, "0");
-            self.since = Some(0);
-        }
+        let start = app.first_seen.max(self.since);
+        learning(start + paused_since(&self.pauses, start, now), now, s.baseline_learn_days)
     }
 
     /// Countries (and domains) every program has contacted since the last scan, learned or checked against the baseline.
@@ -398,6 +395,81 @@ fn switched_on_at(stored: Option<&str>, now: i64) -> (i64, bool) {
     }
 }
 
+/// Notes that the baseline is off. Only one that has been on has anything to resume later.
+fn switch_off(db: &Db, now: i64) -> rusqlite::Result<()> {
+    if stored_time(db, KV_SINCE).is_some() && stored_time(db, KV_OFF_AT).is_none() {
+        db.kv_set(KV_OFF_AT, &now.to_string())?;
+    }
+    Ok(())
+}
+
+/// Readies the stored baseline for a tick while it is on, and returns when it was switched on and its pauses.
+/// After a switch-off it carries on where it stopped, or starts over if it was off for more than `FORGET_AFTER`
+/// (keeping what was marked normal). Traffic from the time it was off is neither learned nor alerted on.
+fn switch_on(db: &Db, now: i64) -> rusqlite::Result<(i64, Vec<(i64, i64)>)> {
+    db.transaction(|db| {
+        if let Some(off) = stored_time(db, KV_OFF_AT) {
+            if now - off > FORGET_AFTER {
+                start_over(db, true)?;
+            } else {
+                db.shift_baseline((now - off).max(0), now)?;
+                let mut pauses = stored_pauses(db);
+                pauses.push((off, now));
+                db.kv_set(KV_PAUSES, &format_pauses(&pauses))?;
+                db.kv_set(KV_OFF_AT, "")?;
+                skip_to_now(db)?;
+            }
+        }
+        let (since, store) = switched_on_at(db.kv_get(KV_SINCE).as_deref(), now);
+        if store {
+            db.kv_set(KV_SINCE, &since.to_string())?;
+        }
+        Ok((since, stored_pauses(db)))
+    })
+}
+
+/// The user's reset: forgets everything learned, including what was marked normal. Learning starts again from now.
+pub fn reset(db: &Db) -> rusqlite::Result<()> {
+    db.transaction(|db| start_over(db, false))
+}
+
+fn start_over(db: &Db, keep_normal: bool) -> rusqlite::Result<()> {
+    db.forget_baseline(keep_normal)?;
+    for key in [KV_PAUSES, KV_OFF_AT] {
+        db.kv_set(key, "")?;
+    }
+    db.kv_set(KV_SINCE, "0")?;
+    skip_to_now(db)
+}
+
+/// Moves both scan cursors to the newest traffic, so older traffic is not learned or checked.
+fn skip_to_now(db: &Db) -> rusqlite::Result<()> {
+    let newest = db.newest_bucket()?.to_string();
+    db.kv_set(KV_CURSOR, &newest)?;
+    db.kv_set(KV_ASN_CURSOR, &newest)
+}
+
+/// A stored unix time; None when missing, empty or zero.
+fn stored_time(db: &Db, key: &str) -> Option<i64> {
+    db.kv_get(key).and_then(|v| v.parse::<i64>().ok()).filter(|t| *t > 0)
+}
+
+fn stored_pauses(db: &Db) -> Vec<(i64, i64)> {
+    let stored = db.kv_get(KV_PAUSES).unwrap_or_default();
+    stored.split(',').filter_map(|p| p.split_once('-')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect()
+}
+
+/// Pauses that ended over a year before the latest one are dropped: no learning period reaches back that far.
+fn format_pauses(pauses: &[(i64, i64)]) -> String {
+    let newest = pauses.iter().map(|p| p.1).max().unwrap_or(0);
+    pauses.iter().filter(|p| newest - p.1 <= 365 * DAY).map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>().join(",")
+}
+
+/// Seconds of `[start, now)` the baseline was off.
+fn paused_since(pauses: &[(i64, i64)], start: i64, now: i64) -> i64 {
+    pauses.iter().map(|&(a, b)| (b.min(now) - a.max(start)).max(0)).sum()
+}
+
 /// Marks an alert raised while its program is learning, which is only logged.
 fn learning_note(text: String, learning: bool) -> String {
     if learning { format!("{text} (logged while learning)") } else { text }
@@ -413,13 +485,15 @@ pub fn run(shared: Arc<Shared>, asn: Arc<asn::Resolver>) {
         return;
     };
     let geo = Geo::open(shared.settings().geo_path().as_deref());
-    let mut w = Worker { shared: shared.clone(), db, geo, asn, asn_waits: HashMap::new(), since: None };
+    let mut w = Worker { shared: shared.clone(), db, geo, asn, asn_waits: HashMap::new(), since: 0, pauses: Vec::new() };
     while shared.sleep(TICK_SECS) {
         let s = shared.settings();
+        // A reset from Settings waits for this, so a check in progress can't write back what it forgets.
+        let _busy = lock(&shared.baseline_busy);
         if s.baseline {
             w.tick(&s);
         } else {
-            w.switched_off();
+            let _ = switch_off(&w.db, clock::now_unix());
             shared.set_note("baseline", None);
         }
     }
@@ -526,6 +600,96 @@ mod tests {
         let (first_seen, since) = (now - 30 * DAY, now - DAY);
         assert!(learning(first_seen.max(since), now, 7));
         assert!(!learning(first_seen.max(now - 8 * DAY), now, 7));
+    }
+
+    fn item(dim: &str, val: &str, state: u8, seen: i64) -> BaselineItem {
+        BaselineItem { dim: dim.into(), val: val.into(), first_seen: seen, last_seen: seen, state, alerted: 0, alert_id: None }
+    }
+
+    fn values(db: &Db, dim: &str) -> Vec<String> {
+        db.baseline_items(1, dim).unwrap().into_iter().map(|i| i.val).collect()
+    }
+
+    #[test]
+    fn a_short_pause_resumes_where_it_stopped() {
+        let db = Db::memory();
+        let start = 100 * DAY;
+        assert_eq!(switch_on(&db, start).unwrap(), (start, vec![]));
+        db.save_baseline_item(1, &item(DIM_COUNTRY, "DE", BASE_LEARNED, start + DAY)).unwrap();
+        // Off two days in, back 20 days later. A later off tick doesn't move the switch-off time.
+        switch_off(&db, start + 2 * DAY).unwrap();
+        switch_off(&db, start + 3 * DAY).unwrap();
+        let back = start + 22 * DAY;
+        let (since, pauses) = switch_on(&db, back).unwrap();
+        assert_eq!((since, pauses.clone()), (start, vec![(start + 2 * DAY, back)]));
+        db.prune_baseline(back, 14).unwrap();
+        assert_eq!(values(&db, DIM_COUNTRY), ["DE"], "the pause doesn't count toward forgetting");
+        assert_eq!(db.baseline_items(1, DIM_COUNTRY).unwrap()[0].last_seen, start + 21 * DAY);
+        // Two of the seven learning days were used before the pause, so five remain.
+        let learns = |first_seen: i64, now: i64| learning(first_seen + paused_since(&pauses, first_seen, now), now, 7);
+        assert!(learns(since, back + 4 * DAY));
+        assert!(!learns(since, back + 5 * DAY));
+        // A program first seen during the pause gets its whole learning period from the switch-on.
+        assert!(learns(start + 10 * DAY, back + 6 * DAY));
+        assert!(!learns(start + 10 * DAY, back + 7 * DAY));
+        assert_eq!(switch_on(&db, back + DAY).unwrap(), (start, pauses.clone()), "staying on adds no pause");
+    }
+
+    #[test]
+    fn left_off_over_thirty_days_starts_over() {
+        let db = Db::memory();
+        let start = 100 * DAY;
+        switch_on(&db, start).unwrap();
+        db.save_baseline_item(1, &item(DIM_COUNTRY, "DE", BASE_LEARNED, start)).unwrap();
+        db.save_baseline_item(1, &item(DIM_COUNTRY, "NL", BASE_NORMAL, start)).unwrap();
+        switch_off(&db, start + DAY).unwrap();
+        let back = start + DAY + FORGET_AFTER + 1;
+        assert_eq!(switch_on(&db, back).unwrap(), (back, vec![]));
+        assert_eq!(values(&db, DIM_COUNTRY), ["NL"], "only what was marked normal stays");
+    }
+
+    #[test]
+    fn reset_forgets_the_baseline_and_nothing_else() {
+        let db = Db::memory();
+        let start = 100 * DAY;
+        switch_on(&db, start).unwrap();
+        db.save_baseline_item(1, &item(DIM_COUNTRY, "NL", BASE_NORMAL, start)).unwrap();
+        db.save_baseline_item(1, &item("dns_tunnel", "example.com", BASE_NORMAL, start)).unwrap();
+        reset(&db).unwrap();
+        assert!(values(&db, DIM_COUNTRY).is_empty());
+        assert_eq!(values(&db, "dns_tunnel"), ["example.com"], "DNS tunnelling shares the table");
+        assert_eq!(switch_on(&db, start + DAY).unwrap(), (start + DAY, vec![]));
+    }
+
+    #[test]
+    fn a_baseline_never_switched_on_has_nothing_to_resume() {
+        let db = Db::memory();
+        switch_off(&db, 100 * DAY).unwrap();
+        assert_eq!(db.kv_get(KV_OFF_AT), None);
+        // A database from 1.27 that was switched off stored "0": it learns afresh, as it did before.
+        db.kv_set(KV_SINCE, "0").unwrap();
+        switch_off(&db, 100 * DAY).unwrap();
+        assert_eq!(switch_on(&db, 200 * DAY).unwrap(), (200 * DAY, vec![]));
+        assert_eq!(db.kv_get(KV_CURSOR), None, "a first switch-on still learns the stored history");
+    }
+
+    #[test]
+    fn upgrading_a_running_baseline_changes_nothing() {
+        let db = Db::memory();
+        db.kv_set(KV_SINCE, "1000").unwrap();
+        db.kv_set(KV_CURSOR, "600").unwrap();
+        db.save_baseline_item(1, &item(DIM_COUNTRY, "DE", BASE_LEARNED, 1000)).unwrap();
+        assert_eq!(switch_on(&db, 5000).unwrap(), (1000, vec![]));
+        assert_eq!(db.kv_get(KV_CURSOR).as_deref(), Some("600"));
+        assert_eq!(db.baseline_items(1, DIM_COUNTRY).unwrap(), vec![item(DIM_COUNTRY, "DE", BASE_LEARNED, 1000)]);
+    }
+
+    #[test]
+    fn pauses_round_trip_and_old_ones_drop() {
+        let db = Db::memory();
+        db.kv_set(KV_PAUSES, &format_pauses(&[(DAY, 2 * DAY), (500 * DAY, 501 * DAY)])).unwrap();
+        assert_eq!(stored_pauses(&db), [(500 * DAY, 501 * DAY)]);
+        assert_eq!(paused_since(&[(10, 20), (30, 40)], 15, 35), 10);
     }
 
     #[test]

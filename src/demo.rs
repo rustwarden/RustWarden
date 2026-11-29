@@ -1237,6 +1237,12 @@ Whitelisted: no"
         Ok(())
     }
 
+    fn reset_baseline(&self) -> Result<(), String> {
+        // Nothing is stored in Demo mode; the sample behaviour alerts lose "Mark as normal", as Live alerts do once forgotten.
+        self.state().alerts.iter_mut().filter(|a| a.kind.starts_with("Behaviour")).for_each(|a| a.anomaly = false);
+        Ok(())
+    }
+
     fn verify_alerts(&self) -> Result<AlertCheck, String> {
         Ok(AlertCheck { checked: self.state().alerts.len(), head: "demo".into(), ..Default::default() })
     }

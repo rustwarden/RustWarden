@@ -2,7 +2,7 @@
 //! below, saves each as a PNG in that folder and exits (non-zero if a PNG could not be written).
 //! `.github/workflows/screenshots.yml` runs it on a Windows runner and commits the result.
 
-use crate::app::{RustWarden, Tab};
+use crate::app::{Dialog, RustWarden, Tab};
 use crate::data::Threat;
 use egui::{ViewportCommand, ViewportId};
 use std::path::PathBuf;
@@ -22,6 +22,8 @@ enum Window {
     Threat,
     /// The alert popup most recently added.
     Popup,
+    /// The Settings dialog.
+    Settings,
 }
 
 type Setup = fn(&mut RustWarden);
@@ -64,6 +66,17 @@ const SCREENS: &[(&str, Setup, Window)] = &[
             }
         },
         Window::Popup,
+    ),
+    (
+        "settings-baseline",
+        |app| {
+            // Settings > Alerts > Options, with the behaviour baseline switched on so all of its rows show.
+            let mut draft = app.settings.clone();
+            draft.baseline = true;
+            (app.settings_section, app.settings_tab) = (Some(4), 1);
+            app.dialog = Some(Dialog::Settings(Box::new(draft)));
+        },
+        Window::Settings,
     ),
 ];
 
@@ -152,6 +165,7 @@ impl Shots {
             Window::Ask => app.asks.last().map_or(ViewportId::ROOT, |(id, _)| ViewportId::from_hash_of(("ask", *id))),
             Window::Threat => app.threats.last().map_or(ViewportId::ROOT, |(id, _, _)| ViewportId::from_hash_of(("threat", *id))),
             Window::Popup => app.popups.last().map_or(ViewportId::ROOT, |(id, _, _)| ViewportId::from_hash_of(("popup", *id))),
+            Window::Settings => ViewportId::from_hash_of(("dialog", "Settings")),
         };
         let path = self.dir.join(format!("{name}.png"));
         let pending = self.pending.clone();

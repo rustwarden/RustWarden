@@ -158,6 +158,8 @@ pub struct Shared {
     pub scan_cancel: AtomicBool,
     pub elevated: bool,
     pub db_path: PathBuf,
+    /// Held by the behaviour baseline while it checks, and by its reset.
+    pub baseline_busy: Mutex<()>,
     pub state: Mutex<State>,
     notes: Mutex<BTreeMap<&'static str, StatusNote>>,
     /// When an alert rule that limits repeats last let an alert through.
@@ -179,6 +181,7 @@ impl Shared {
             scan_cancel: AtomicBool::new(false),
             elevated,
             db_path,
+            baseline_busy: Mutex::new(()),
             // Popups are always the UI's own: a hidden window still runs `logic`, which shows what is queued here (a tray balloon is only a fallback).
             state: Mutex::new(State { popups_ok: true, ..State::default() }),
             notes: Mutex::new(BTreeMap::new()),

@@ -54,9 +54,9 @@
     "semantic_hash": ""
   },
   "src/app.rs": {
-    "mtime": 1794912176.9705997,
-    "seen": 1794912358.5108542,
-    "ast_hash": "40b2c4b4052f719261809d5a2fc717fe",
+    "mtime": 1795949365.5256686,
+    "seen": 1795949559.3740509,
+    "ast_hash": "185cf74795b44bf774e1aa702e052940",
     "semantic_hash": ""
   },
   "src/applog.rs": {
@@ -84,15 +84,15 @@
     "semantic_hash": ""
   },
   "src/data.rs": {
-    "mtime": 1794395013.103361,
-    "seen": 1794395058.8500252,
-    "ast_hash": "1d42cadbb1c5861691ab7e09c0b27ef1",
+    "mtime": 1795949310.114565,
+    "seen": 1795949559.375068,
+    "ast_hash": "3a981b5d252bf410fcaf70f182fafdc7",
     "semantic_hash": ""
   },
   "src/demo.rs": {
-    "mtime": 1794912600.0349708,
-    "seen": 1794912985.109061,
-    "ast_hash": "95d467579bf5db72cf03dc1b05e19bb1",
+    "mtime": 1795949310.116748,
+    "seen": 1795949559.3750708,
+    "ast_hash": "b43fc359c5216d7f81321b981f215601",
     "semantic_hash": ""
   },
   "src/destrules.rs": {
@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "src/live/baseline.rs": {
-    "mtime": 1795948604.121809,
-    "seen": 1795949217.1324272,
-    "ast_hash": "cab5b19b7da9e3015ab530ce98835715",
+    "mtime": 1795949310.1027348,
+    "seen": 1795949559.3766923,
+    "ast_hash": "254ae9eead12d62ede62c3d233420ecc",
     "semantic_hash": ""
   },
   "src/live/bucket.rs": {
@@ -180,9 +180,9 @@
     "semantic_hash": ""
   },
   "src/live/db.rs": {
-    "mtime": 1795948622.4271615,
-    "seen": 1795949217.1329496,
-    "ast_hash": "9035aeedd1a6a6329b23f2f957895968",
+    "mtime": 1795949310.0083106,
+    "seen": 1795949559.3771424,
+    "ast_hash": "d6748c1b887b9dd6b10aa72eef1cf240",
     "semantic_hash": ""
   },
   "src/live/dest.rs": {
@@ -240,9 +240,9 @@
     "semantic_hash": ""
   },
   "src/live/mod.rs": {
-    "mtime": 1794912653.799314,
-    "seen": 1794912985.112519,
-    "ast_hash": "a5ab2112b4833b89da57848e0e0a6522",
+    "mtime": 1795949310.1157396,
+    "seen": 1795949559.3787346,
+    "ast_hash": "af91ed022c91adaecf63a34addc4c3c1",
     "semantic_hash": ""
   },
   "src/live/monitors.rs": {
@@ -288,9 +288,9 @@
     "semantic_hash": ""
   },
   "src/live/store.rs": {
-    "mtime": 1794912171.972644,
-    "seen": 1794912358.516617,
-    "ast_hash": "9dab58eefa951ba460f718219fb0a512",
+    "mtime": 1795949310.1138802,
+    "seen": 1795949559.3797436,
+    "ast_hash": "1b38a3d51faedc7fc766e1b534701e90",
     "semantic_hash": ""
   },
   "src/live/threat.rs": {
@@ -414,9 +414,9 @@
     "semantic_hash": ""
   },
   "src/shots.rs": {
-    "mtime": 1794395281.8520384,
-    "seen": 1794395343.745884,
-    "ast_hash": "f6d0ee433a0c68918cf520fcd41927f0",
+    "mtime": 1795949365.579461,
+    "seen": 1795949559.3841567,
+    "ast_hash": "62e0cd4c158a94ea9384a7f3c773530f",
     "semantic_hash": ""
   },
   "src/snapshot.rs": {
@@ -612,9 +612,9 @@
     "semantic_hash": ""
   },
   "src/ui/dialogs.rs": {
-    "mtime": 1794414221.177423,
-    "seen": 1794414543.5762677,
-    "ast_hash": "2157db6cd90b07967273a2abe964d6f2",
+    "mtime": 1795949365.5495355,
+    "seen": 1795949559.3914363,
+    "ast_hash": "8297dbb132c71e7b96a44f5247a82066",
     "semantic_hash": ""
   },
   "src/ui/dns.rs": {
@@ -720,9 +720,9 @@
     "semantic_hash": ""
   },
   "FEATURES.md": {
-    "mtime": 1794912827.3499072,
-    "seen": 1794912985.1288702,
-    "ast_hash": "222e02a232570e3d00c66f340f40efc5",
+    "mtime": 1795949365.5876708,
+    "seen": 1795949559.3962588,
+    "ast_hash": "a19f4c6595781f6ba516c862be528eb5",
     "semantic_hash": ""
   },
   "LICENCE.md": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795948864.9467192,
-    "seen": 1795949217.1516032,
-    "ast_hash": "3913a4e21028f904b4f3dbf43bc02cca",
+    "mtime": 1795949365.5886774,
+    "seen": 1795949559.397051,
+    "ast_hash": "4f10effd17910edc133d42cc2ffaa0eb",
     "semantic_hash": ""
   },
   "assets/flags/ad.png": {
@@ -2910,9 +2910,9 @@
     "semantic_hash": ""
   },
   "docs/protection/baseline.md": {
-    "mtime": 1794395032.8658001,
-    "seen": 1794395058.8725238,
-    "ast_hash": "61eca9a1cf0bea8e8e265fc47f7d24ce",
+    "mtime": 1795949365.586167,
+    "seen": 1795949559.400763,
+    "ast_hash": "7d61c8e5942227e37d5ba186dc73af5e",
     "semantic_hash": ""
   },
   "docs/protection/countries.md": {
@@ -3051,6 +3051,12 @@
     "mtime": 1794919441.6253586,
     "seen": 1795949217.1505167,
     "ast_hash": "9deffeca1ddfffbb234bbc9c7cc184ba",
+    "semantic_hash": ""
+  },
+  ".github/notes/v1.28.0.md": {
+    "mtime": 1795949549.6153562,
+    "seen": 1795949559.3961096,
+    "ast_hash": "69ebf8636e079b1ffe6a2885ba567bda",
     "semantic_hash": ""
   }
 }

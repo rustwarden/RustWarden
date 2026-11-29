@@ -1035,6 +1035,7 @@ impl RustWarden {
             Dialog::Settings(draft) => {
                 let mut out = Outcome::Keep;
                 let jump = self.settings_section.take();
+                let jump_tab = std::mem::take(&mut self.settings_tab);
                 let profiles = (self.protect.profiles.clone(), self.protect.profile.clone());
                 ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("service_installed"), self.service));
                 if !crate::driver::progress().is_empty() {
@@ -1062,7 +1063,7 @@ impl RustWarden {
                     let mut sel: usize = ui.data_mut(|d| d.get_temp(sel_id).unwrap_or(0));
                     if let Some(n) = jump {
                         sel = n;
-                        ui.data_mut(|d| d.remove_temp::<usize>(page_tab_id()));
+                        ui.data_mut(|d| d.insert_temp(page_tab_id(), jump_tab));
                     }
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
@@ -1299,7 +1300,7 @@ fn changelog(ui: &mut Ui, notes: &str) {
 }
 
 /// Master/detail editor: pick an alert at the left, set its switch, desktop popup and level at the right.
-fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp]) {
+fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Outcome) {
     if page_tabs(ui, &["Alert types", "Options"]) == 1 {
         group(ui, "", |c| {
             c.row("Send alerts to the Windows event log", "Application log, source \"RustWarden\".", |ui| {
@@ -1310,6 +1311,16 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp]) {
                 crate::widgets::small_toggle(ui, &mut s.baseline);
             });
             c.enable(true);
+            c.row("Reset the baseline", "Switched off, the baseline is kept for 30 days and carries on if you switch it back on. Reset forgets it now and starts learning again.", |ui| {
+                if ui.button("Reset…").clicked() {
+                    *out = Outcome::Then(Confirm {
+                        title: "Reset the behaviour baseline?".into(),
+                        body: "Forgets what has been learned about every program, including what you marked as normal, and starts a new learning period. Alerts and traffic history are kept.".into(),
+                        yes: "Reset baseline".into(),
+                        action: ConfirmAction::ResetBaseline,
+                    });
+                }
+            });
             if s.baseline {
                 c.row("Learn from the last", "Days of stored traffic each program's baseline is built from.", |ui| {
                     ui.add(egui::DragValue::new(&mut s.baseline_days).range(3..=365).suffix(" days"));
@@ -1748,7 +1759,7 @@ fn settings_form(
         1 => personalise_section(ui, s),
         2 => plan_section(ui, s),
         3 => quotas_section(ui, s, quotas),
-        4 => alert_settings(ui, s, &quotas.apps),
+        4 => alert_settings(ui, s, &quotas.apps, out),
         5 => scanner_section(ui, s),
         6 => firewall_section(ui, s, live, profiles, extras, out),
         7 => threat_section(ui, s, lists, out),

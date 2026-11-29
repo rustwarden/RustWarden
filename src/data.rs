@@ -1233,6 +1233,8 @@ pub trait Backend: Send + Sync {
     fn apply_settings(&self, settings: &crate::settings::Settings);
     /// Deletes stored traffic history (not alerts, apps or devices).
     fn clear_history(&self) -> Result<(), String>;
+    /// Forgets everything the behaviour baseline learned and starts its learning period again. Waits for a check in progress, so callers run it off the UI thread.
+    fn reset_baseline(&self) -> Result<(), String>;
     /// Walks the alert log's hash chain. Reads the whole log, so callers run it off the UI thread.
     fn verify_alerts(&self) -> Result<AlertCheck, String>;
     /// The stored history as CSV or JSON text, from the last `days` days (`None` = everything kept). Reads the database, so callers run it off the UI thread.

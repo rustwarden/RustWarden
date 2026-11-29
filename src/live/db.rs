@@ -141,6 +141,9 @@ pub struct UsageEntry {
     pub up: f64,
 }
 
+/// The `baseline_item` dimensions the behaviour baseline owns, as an SQL list. DNS tunnelling keeps its own items in the same table.
+const BEHAVIOUR_DIMS: &str = "('country', 'asn', 'hour', 'volume', 'domain')";
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS apps (
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, path TEXT NOT NULL, name TEXT NOT NULL,
@@ -426,6 +429,26 @@ impl Db {
     pub fn prune_baseline(&self, now: i64, days: u32) -> rusqlite::Result<()> {
         self.conn.execute("DELETE FROM baseline_item WHERE state != ?1 AND last_seen < ?2", params![BASE_NORMAL, now - i64::from(days) * 86_400])?;
         Ok(())
+    }
+
+    /// Moves the behaviour items' last-seen time forward by `secs` (no later than `now`), so a pause doesn't count toward forgetting them.
+    pub fn shift_baseline(&self, secs: i64, now: i64) -> rusqlite::Result<()> {
+        self.conn.execute(&format!("UPDATE baseline_item SET last_seen = MIN(last_seen + ?1, ?2) WHERE dim IN {BEHAVIOUR_DIMS}"), params![secs, now])?;
+        Ok(())
+    }
+
+    /// Deletes what the behaviour baseline learned; `keep_normal` leaves the items the user marked normal.
+    pub fn forget_baseline(&self, keep_normal: bool) -> rusqlite::Result<()> {
+        self.conn.execute(&format!("DELETE FROM baseline_item WHERE dim IN {BEHAVIOUR_DIMS} AND NOT (?1 AND state = ?2)"), params![keep_normal, BASE_NORMAL])?;
+        Ok(())
+    }
+
+    /// Runs `f` in one write transaction on this connection: all of its changes land, or none.
+    pub fn transaction<T>(&self, f: impl FnOnce(&Self) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let out = f(self)?;
+        tx.commit()?;
+        Ok(out)
     }
 
     /// `(bucket ts, down, up)` per bucket in `[t0, t1)`.

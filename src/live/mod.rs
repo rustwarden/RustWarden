@@ -1136,6 +1136,11 @@ impl Backend for LiveBackend {
         }
     }
 
+    fn reset_baseline(&self) -> Result<(), String> {
+        let _busy = lock(&self.shared.baseline_busy);
+        self.shared.open_db().and_then(|db| baseline::reset(&db)).map_err(|e| e.to_string())
+    }
+
     fn verify_alerts(&self) -> Result<AlertCheck, String> {
         // A connection of its own, so a long walk does not hold up the UI's reader.
         self.shared.open_db().and_then(|db| db.verify_alerts()).map_err(|e| e.to_string())

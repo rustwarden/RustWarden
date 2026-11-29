@@ -351,6 +351,8 @@ pub enum ConfirmAction {
         act: crate::live::firewall::ExtrasAct,
     },
     ClearHistory,
+    /// Forget everything the behaviour baseline learned.
+    ResetBaseline,
     /// Delete everything RustWarden downloaded and switch off the features that used it.
     CleanUp,
     /// Send this one program's file (by app key) to VirusTotal.
@@ -449,6 +451,8 @@ pub struct RustWarden {
     pub settings_back: Option<Box<Settings>>,
     /// Settings section to show when the Settings dialog opens next (set by buttons elsewhere).
     pub settings_section: Option<usize>,
+    /// The tab to open on that section's page; the first unless set with it (screenshots).
+    pub settings_tab: usize,
     pub started: Instant,
     /// Native window handle, kept to re-tint the acrylic backdrop when the theme changes.
     hwnd: isize,
@@ -738,6 +742,7 @@ impl RustWarden {
             dialog: wizard,
             settings_back: None,
             settings_section: None,
+            settings_tab: 0,
             started: Instant::now(),
             hwnd,
             last_refresh: Instant::now(),
@@ -1588,6 +1593,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                 });
             }
             ConfirmAction::ClearHistory => self.run_bg(|b| b.clear_history().map(|()| "Traffic history cleared".into())),
+            ConfirmAction::ResetBaseline => self.run_bg(|b| b.reset_baseline().map(|()| "Behaviour baseline reset".into())),
             ConfirmAction::InstallDriver => self.run_bg(|b| b.install_driver().map(|()| "Driver installed".into())),
             ConfirmAction::RemoveDriver => self.run_bg(|b| b.remove_driver().map(|()| "Driver removed".into())),
             ConfirmAction::Service { install } => {

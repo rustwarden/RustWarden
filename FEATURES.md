@@ -97,6 +97,7 @@ The full feature list. For an overview, see the [README](README.md).
 - Alerts when a program contacts a new country, network or domain, moves far more data than usual in a day, or is busy at an hour it is almost never active. Each alert says why.
 - Domains come from the names each program looked up, grouped so `a.cdn.github.com` counts as `github.com` (country-code domains like `bbc.co.uk` are kept whole). "Learn domains" is on by default and sends nothing anywhere. A program that already uses 30 or more domains, such as a browser, has new ones logged quietly instead.
 - While a program is learning (its first 7 days by default, counted from when the baseline was switched on if that is later), every finding is still logged in the Alerts log, marked "(logged while learning)", but quietly: no popup, no unread badge, nothing sent to notification plugins. It then counts as usual, so the end of learning doesn't bring a flood.
+- Switching the baseline off keeps it. Switched on again within 30 days it carries on where it stopped (the time off counts neither toward learning nor toward forgetting, and its traffic is skipped); after more than 30 days it starts over, keeping what you marked as normal. "Reset the baseline" forgets everything at once.
 - "Mark as normal" on a graph pin, on the alert's Log card or on its desktop popup teaches the baseline, and repeats are throttled. Purple pins on the traffic graph mark these alerts.
 
 <a id="dns-log"></a>
