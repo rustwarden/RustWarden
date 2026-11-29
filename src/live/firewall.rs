@@ -152,6 +152,11 @@ fn lan_specs(path: &str, service: &str, enabled: bool) -> Vec<RuleSpec> {
         .collect()
 }
 
+/// Whether the program `key` has an outbound allow rule for itself as a whole (not only for one of its services).
+fn has_allow(rules: &[FwRuleInfo], key: &str) -> bool {
+    rules.iter().any(|r| r.program == key && r.service.is_empty() && r.outbound && !r.block && !is_lan(&r.name))
+}
+
 /// Whether a rule of ours is the per-program local-network block (an outbound block limited to [`LAN_ADDRS`]).
 pub fn is_lan(name: &str) -> bool {
     name.strip_prefix(NAME_PREFIX).is_some_and(|n| n.starts_with(LAN_TAG))
@@ -938,7 +943,12 @@ impl FwController {
     pub fn needs_prompt(&self, path: &str) -> bool {
         let key = key_for_path(path);
         if critical_reason(&key, path, &self.own_exe, &super::apps::system_root()).is_some() {
-            if let Err(e) = self.answer(path, Answer::Allow { local: true }) {
+            // A program that has its allow rule and is stopped all the same was caught by something the rule can't
+            // override, such as a block on one of the services in svchost.exe. That can happen every second, and
+            // allowing it again changes nothing while reading every firewall rule twice.
+            if !has_allow(&self.shared.state().fw.rules, &key)
+                && let Err(e) = self.answer(path, Answer::Allow { local: true })
+            {
                 self.shared.set_note("ask", Some(StatusNote::warn(format!("Prompt couldn't allow a Windows program: {e}"))));
             }
             return false;
@@ -1671,6 +1681,22 @@ mod tests {
         rules.push(named("Other firewall", &format!("{BLOCK_ALL_PREFIX}: PowerShell")));
         rules.push(named(GROUP, "RustWarden allow out: x"));
         assert_eq!(stale_exceptions(&rules, &wanted), [format!("{BLOCK_ALL_PREFIX}: curl"), format!("{BLOCK_ALL_PREFIX}: nslookup"), format!("{BLOCK_ALL_PREFIX}: PowerShell")]);
+    }
+
+    #[test]
+    fn only_the_programs_own_outbound_allow_counts_as_allowed() {
+        let key = r"c:\windows\system32\svchost.exe";
+        let rule = |program: &str, service: &str, outbound, block| FwRuleInfo {
+            name: "RustWarden allow out: svchost.exe".into(),
+            program: program.into(),
+            service: service.into(),
+            outbound,
+            block,
+            enabled: true,
+        };
+        assert!(has_allow(&[rule(key, "bits", true, true), rule(key, "", true, false)], key), "a blocked service doesn't undo it");
+        let others = [rule(key, "bits", true, false), rule(key, "", false, false), rule(key, "", true, true), rule(r"c:\a.exe", "", true, false)];
+        assert!(!has_allow(&others, key), "a service's allow, an inbound or block rule and another program's rule don't count");
     }
 
     #[test]
