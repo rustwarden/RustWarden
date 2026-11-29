@@ -39,7 +39,7 @@ pub fn run(shared: Arc<Shared>) {
     }
     // Seconds are averaged into HISTORY_STEP-second rows of the history table.
     let mut acc: Vec<HardwareSample> = Vec::new();
-    let mut app_acc: std::collections::HashMap<String, [f32; 3]> = std::collections::HashMap::new();
+    let mut app_acc: std::collections::HashMap<String, [f32; 4]> = std::collections::HashMap::new();
     let mut next = Instant::now() + Duration::from_secs(1);
     let mut gpu_seen = false;
     let mut last_slot = crate::clock::now_unix() / HISTORY_STEP;
@@ -50,12 +50,18 @@ pub fn run(shared: Arc<Shared>) {
         next += Duration::from_secs(1);
         let s = pdh.sample();
         gpu_seen |= s.gpu_pct.is_some();
-        let sample = HardwareSample { cpu: s.cpu_pct, memory: (s.memory_used / GB) as f32, disk: ((s.disk_read + s.disk_write) / MB) as f32, gpu: s.gpu_pct.unwrap_or(0.0) };
+        let sample = HardwareSample {
+            cpu: s.cpu_pct,
+            memory: (s.memory_used / GB) as f32,
+            disk: ((s.disk_read + s.disk_write) / MB) as f32,
+            disk_write: Some((s.disk_write / MB) as f32),
+            gpu: s.gpu_pct.unwrap_or(0.0),
+        };
         if let Some(db) = &db {
             acc.push(sample);
-            for (name, cpu, mem, io) in &s.apps {
+            for (name, cpu, mem, io, write) in &s.apps {
                 let a = app_acc.entry(name.clone()).or_default();
-                (a[0], a[1], a[2]) = (a[0] + cpu, a[1] + (mem / GB) as f32, a[2] + (io / MB) as f32);
+                (a[0], a[1], a[2], a[3]) = (a[0] + cpu, a[1] + (mem / GB) as f32, a[2] + (io / MB) as f32, a[3] + (write / MB) as f32);
             }
             let now = crate::clock::now_unix();
             // Flush when a new HISTORY_STEP slot starts, not only when a tick lands exactly on it (a late tick would skip the row).
@@ -65,13 +71,13 @@ pub fn run(shared: Arc<Shared>) {
                 let n = acc.len() as f32;
                 // Only programs that did something are stored, to keep the table small.
                 for (name, a) in app_acc.drain() {
-                    let row = HardwareSample { cpu: a[0] / n, memory: a[1] / n, disk: a[2] / n, gpu: 0.0 };
+                    let row = HardwareSample { cpu: a[0] / n, memory: a[1] / n, disk: a[2] / n, disk_write: Some(a[3] / n), gpu: 0.0 };
                     if row.cpu >= 0.1 || row.disk >= 0.1 {
                         let _ = db.add_hardware_app(now, &name, &row);
                     }
                 }
                 let avg = |f: fn(&HardwareSample) -> f32| acc.iter().map(f).sum::<f32>() / n;
-                let row = HardwareSample { cpu: avg(|s| s.cpu), memory: avg(|s| s.memory), disk: avg(|s| s.disk), gpu: avg(|s| s.gpu) };
+                let row = HardwareSample { cpu: avg(|s| s.cpu), memory: avg(|s| s.memory), disk: avg(|s| s.disk), disk_write: Some(avg(|s| s.disk_write.unwrap_or(0.0))), gpu: avg(|s| s.gpu) };
                 let _ = db.add_hardware(now, &row);
                 acc.clear();
                 if now % 600 == 0 {

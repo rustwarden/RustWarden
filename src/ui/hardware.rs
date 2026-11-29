@@ -21,8 +21,20 @@ fn range_label(mins: u32) -> &'static str {
     }
 }
 
-/// Title, label of the top of the scale, value of one sample, top of the scale.
-type Chart = (&'static str, String, Box<dyn Fn(&crate::data::HardwareSample) -> f32>, f32);
+/// One line of a chart: its value for a sample (`None` leaves a gap), line colour and fill.
+type Layer = (Box<dyn Fn(&crate::data::HardwareSample) -> Option<f32>>, egui::Color32, egui::Color32);
+
+/// Title, label of the top of the scale, its lines, top of the scale.
+type Chart = (&'static str, String, Vec<Layer>, f32);
+
+/// The disk chart's three lines, of which a sample feeds either the first or the other two: the total where history
+/// doesn't say how it splits, else reads and writes.
+fn disk_parts(s: &crate::data::HardwareSample) -> [Option<f32>; 3] {
+    match s.disk_write {
+        Some(w) => [None, Some((s.disk - w).max(0.0)), Some(w)],
+        None => [Some(s.disk), None, None],
+    }
+}
 
 impl RustWarden {
     pub(crate) fn hardware_tab(&mut self, ui: &mut Ui) {
@@ -159,20 +171,23 @@ impl RustWarden {
         let scales = if self.caps.live {
             let peak = |f: &dyn Fn(&crate::data::HardwareSample) -> f32| series.iter().flatten().map(f).fold(0.0_f32, f32::max);
             let nice = |x: f32| (x / 10.0).ceil().max(1.0) * 10.0;
-            [nice(peak(&|s| s.cpu)), nice(peak(&mem_pct)), nice(peak(&|s| s.disk)), nice(peak(&|s| s.gpu))]
+            let disk = |s: &crate::data::HardwareSample| disk_parts(s).into_iter().flatten().fold(0.0_f32, f32::max);
+            [nice(peak(&|s| s.cpu)), nice(peak(&mem_pct)), nice(peak(&disk)), nice(peak(&|s| s.gpu))]
         } else {
             [60.0, 20.0, 105.0, 50.0]
         };
+        let plain = |value: Box<dyn Fn(&crate::data::HardwareSample) -> f32>| -> Vec<Layer> { vec![(Box::new(move |s| Some(value(s))), theme::chart_line(), theme::chart_fill())] };
+        let part = |i: usize, color: egui::Color32| -> Layer { (Box::new(move |s| disk_parts(s)[i]), color, color.gamma_multiply(0.22)) };
+        let disk = vec![(Box::new(|s: &crate::data::HardwareSample| disk_parts(s)[0]) as _, theme::chart_line(), theme::chart_fill()), part(1, theme::disk_read()), part(2, theme::disk_write())];
         let charts: [Chart; 4] = [
-            ("CPU", format!("{:.0}%", scales[0]), Box::new(|s| s.cpu), scales[0]),
-            ("Memory", format!("{:.0}%", scales[1]), Box::new(mem_pct), scales[1]),
-            ("Disk transfer rate", format!("{:.0} MB/s", scales[2]), Box::new(|s| s.disk), scales[2]),
-            ("GPU", if hw.gpu_available && app.is_none() { format!("{:.0}%", scales[3]) } else { "n/a".into() }, Box::new(|s| s.gpu), scales[3]),
+            ("CPU", format!("{:.0}%", scales[0]), plain(Box::new(|s| s.cpu)), scales[0]),
+            ("Memory", format!("{:.0}%", scales[1]), plain(Box::new(mem_pct)), scales[1]),
+            ("Disk transfer rate", format!("{:.0} MB/s", scales[2]), disk, scales[2]),
+            ("GPU", if hw.gpu_available && app.is_none() { format!("{:.0}%", scales[3]) } else { "n/a".into() }, plain(Box::new(|s| s.gpu)), scales[3]),
         ];
         let slot = area.height() / charts.len() as f32;
         let clip = p.with_clip_rect(Rect::from_x_y_ranges(area.x_range(), full.y_range()));
-        let line = Stroke::new(1.5, theme::chart_line());
-        for (i, (title, max_label, value, max)) in charts.iter().enumerate() {
+        for (i, (title, max_label, layers, max)) in charts.iter().enumerate() {
             let top = area.top() + slot * i as f32;
             let label_y = top + 14.0;
             let g = p.layout_no_wrap((*title).into(), theme::font(15.0), theme::text_dim());
@@ -181,24 +196,35 @@ impl RustWarden {
             let gm = p.layout_no_wrap(max_label.clone(), theme::font(14.0), theme::text_dim());
             let mw = gm.size().x;
             p.galley(pos2(area.right() - mw, label_y - gm.size().y / 2.0), gm, theme::text_dim());
-            p.hline((area.left() + gw + 12.0)..=(area.right() - mw - 12.0), label_y, Stroke::new(1.0, theme::border()));
+            // The disk chart names its two shades beside the title.
+            let mut rule = area.left() + gw + 12.0;
+            if layers.len() > 1 {
+                for (name, color) in [("Read", theme::disk_read()), ("Write", theme::disk_write())] {
+                    p.rect_filled(Rect::from_center_size(pos2(rule + 5.0, label_y), vec2(10.0, 10.0)), 2, color);
+                    rule = p.text(pos2(rule + 15.0, label_y), Align2::LEFT_CENTER, name, theme::font(13.0), theme::text_dim()).right() + 12.0;
+                }
+            }
+            p.hline(rule..=(area.right() - mw - 12.0), label_y, Stroke::new(1.0, theme::border()));
             let plot = Rect::from_min_max(pos2(area.left(), label_y + 14.0), pos2(area.right(), top + slot - 14.0));
             // Each run of consecutive samples is drawn on its own, leaving the gaps empty and
             // proportional to the time missing.
             let n = series.len();
-            let mut i = 0;
-            while i < n {
-                if series[i].is_none() {
-                    i += 1;
-                    continue;
+            for (value, color, fill) in layers {
+                let points: Vec<Option<f32>> = series.iter().map(|s| s.as_ref().and_then(value)).collect();
+                let mut i = 0;
+                while i < n {
+                    if points[i].is_none() {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
+                    while i < n && points[i].is_some() {
+                        i += 1;
+                    }
+                    let x = |k: usize| plot.left() - shift + k as f32 / (n - 1).max(1) as f32 * plot.width();
+                    let values: Vec<f32> = points[start..i].iter().flatten().map(|v| v / max).collect();
+                    widgets::area(&clip, Rect::from_x_y_ranges(x(start)..=x(i - 1), plot.y_range()), &values, *fill, Some(Stroke::new(1.5, *color)));
                 }
-                let start = i;
-                while i < n && series[i].is_some() {
-                    i += 1;
-                }
-                let x = |k: usize| plot.left() - shift + k as f32 / (n - 1).max(1) as f32 * plot.width();
-                let values: Vec<f32> = series[start..i].iter().flatten().map(|s| value(s) / max).collect();
-                widgets::area(&clip, Rect::from_x_y_ranges(x(start)..=x(i - 1), plot.y_range()), &values, theme::chart_fill(), Some(line));
             }
             p.hline(plot.x_range(), plot.bottom(), Stroke::new(1.0, theme::chart_line().gamma_multiply(0.5)));
         }
@@ -223,5 +249,18 @@ impl RustWarden {
             p.text(pos2(x, axis_y + 20.0), Align2::CENTER_CENTER, label, theme::font(14.0), theme::text_dim());
             t += step;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disk_parts;
+    use crate::data::HardwareSample;
+
+    #[test]
+    fn disk_splits_where_history_says_how() {
+        let s = HardwareSample { disk: 10.0, disk_write: Some(4.0), ..Default::default() };
+        assert_eq!(disk_parts(&s), [None, Some(6.0), Some(4.0)]);
+        assert_eq!(disk_parts(&HardwareSample { disk: 10.0, ..Default::default() }), [Some(10.0), None, None]);
     }
 }

@@ -20,8 +20,8 @@ pub struct Sample {
     pub gpu_pct: Option<f32>,
     pub gpu_memory: Option<f64>,
     /// Per program (instances of one exe summed): name, CPU % of the whole machine, private
-    /// working set in bytes, I/O bytes/sec. No GPU split.
-    pub apps: Vec<(String, f32, f64, f64)>,
+    /// working set in bytes, I/O bytes/sec and the written part of those. No GPU split.
+    pub apps: Vec<(String, f32, f64, f64, f64)>,
 }
 
 type Handle = PDH_HCOUNTER;
@@ -106,7 +106,7 @@ pub fn gpu_load(values: &[(String, f64)]) -> f32 {
 /// Per-process counters; instance names are the exe name, with `#n` for duplicates.
 struct ProcQuery {
     query: Query,
-    procs: Vec<(String, Handle, Handle, Handle)>,
+    procs: Vec<(String, Handle, Handle, Handle, Handle)>,
 }
 
 impl ProcQuery {
@@ -122,7 +122,8 @@ impl ProcQuery {
                 let cpu = query.add(&p)?;
                 let mem = query.add(&format!(r"\Process({name})\Working Set - Private"))?;
                 let io = query.add(&format!(r"\Process({name})\IO Data Bytes/sec"))?;
-                Some((name.rsplit_once('#').map_or(name.as_str(), |(n, _)| n).to_owned(), cpu, mem, io))
+                let write = query.add(&format!(r"\Process({name})\IO Write Bytes/sec"))?;
+                Some((name.rsplit_once('#').map_or(name.as_str(), |(n, _)| n).to_owned(), cpu, mem, io, write))
             })
             .collect();
         query.collect();
@@ -201,11 +202,12 @@ impl Pdh {
         if let Some(p) = self.procs.as_ref().filter(|_| !rebuilt)
             && p.query.collect()
         {
-            for (name, cpu, mem, io) in &p.procs {
+            for (name, cpu, mem, io, write) in &p.procs {
                 let (c, m, i) = (value(*cpu).unwrap_or(0.0) as f32 / self.cores, value(*mem).unwrap_or(0.0), value(*io).unwrap_or(0.0));
+                let w = value(*write).unwrap_or(0.0);
                 match s.apps.iter_mut().find(|a| a.0 == *name) {
-                    Some(a) => (a.1, a.2, a.3) = (a.1 + c, a.2 + m, a.3 + i),
-                    None => s.apps.push((name.clone(), c, m, i)),
+                    Some(a) => (a.1, a.2, a.3, a.4) = (a.1 + c, a.2 + m, a.3 + i, a.4 + w),
+                    None => s.apps.push((name.clone(), c, m, i, w)),
                 }
             }
         }

@@ -167,9 +167,9 @@ CREATE TABLE IF NOT EXISTS devices (
     seen_count INTEGER NOT NULL DEFAULT 1, ports TEXT, trusted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (network, mac));
 CREATE TABLE IF NOT EXISTS hardware (
-    ts INTEGER PRIMARY KEY, cpu REAL NOT NULL, memory REAL NOT NULL, disk REAL NOT NULL, gpu REAL NOT NULL);
+    ts INTEGER PRIMARY KEY, cpu REAL NOT NULL, memory REAL NOT NULL, disk REAL NOT NULL, gpu REAL NOT NULL, disk_write REAL);
 CREATE TABLE IF NOT EXISTS hardware_app (
-    ts INTEGER NOT NULL, app TEXT NOT NULL, cpu REAL NOT NULL, memory REAL NOT NULL, disk REAL NOT NULL, PRIMARY KEY (ts, app));
+    ts INTEGER NOT NULL, app TEXT NOT NULL, cpu REAL NOT NULL, memory REAL NOT NULL, disk REAL NOT NULL, disk_write REAL, PRIMARY KEY (ts, app));
 CREATE TABLE IF NOT EXISTS dns_log (
     ts INTEGER NOT NULL, app TEXT NOT NULL, name TEXT NOT NULL, qtype INTEGER NOT NULL, ips TEXT NOT NULL, status INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS dns_log_ts ON dns_log (ts);
@@ -198,6 +198,13 @@ fn add_column(conn: &Connection, sql: &str) -> rusqlite::Result<bool> {
     }
 }
 
+/// The written part of the disk rate. NULL in older rows (only the total was kept), so adding it rewrites nothing.
+fn add_hardware_columns(conn: &Connection) -> rusqlite::Result<()> {
+    add_column(conn, "ALTER TABLE hardware ADD COLUMN disk_write REAL")?;
+    add_column(conn, "ALTER TABLE hardware_app ADD COLUMN disk_write REAL")?;
+    Ok(())
+}
+
 impl Db {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -218,6 +225,7 @@ impl Db {
         // Alert log chain (see verify_alerts); older rows keep an empty hash.
         add_column(&conn, "ALTER TABLE alerts ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")?;
         add_column(&conn, "ALTER TABLE alerts ADD COLUMN hash TEXT NOT NULL DEFAULT ''")?;
+        add_hardware_columns(&conn)?;
         let db = Self { conn };
         db.set_filter(&TrafficFilter::default(), None)?;
         Ok(db)
@@ -331,7 +339,7 @@ impl Db {
     // ---- hardware ----
 
     pub fn add_hardware(&self, ts: i64, s: &crate::data::HardwareSample) -> rusqlite::Result<()> {
-        self.conn.execute("INSERT OR REPLACE INTO hardware (ts, cpu, memory, disk, gpu) VALUES (?1,?2,?3,?4,?5)", params![ts, s.cpu, s.memory, s.disk, s.gpu])?;
+        self.conn.execute("INSERT OR REPLACE INTO hardware (ts, cpu, memory, disk, gpu, disk_write) VALUES (?1,?2,?3,?4,?5,?6)", params![ts, s.cpu, s.memory, s.disk, s.gpu, s.disk_write])?;
         Ok(())
     }
 
@@ -343,17 +351,17 @@ impl Db {
     }
 
     pub fn add_hardware_app(&self, ts: i64, app: &str, s: &crate::data::HardwareSample) -> rusqlite::Result<()> {
-        self.conn.execute("INSERT OR REPLACE INTO hardware_app (ts, app, cpu, memory, disk) VALUES (?1,?2,?3,?4,?5)", params![ts, app, s.cpu, s.memory, s.disk])?;
+        self.conn.execute("INSERT OR REPLACE INTO hardware_app (ts, app, cpu, memory, disk, disk_write) VALUES (?1,?2,?3,?4,?5,?6)", params![ts, app, s.cpu, s.memory, s.disk, s.disk_write])?;
         Ok(())
     }
 
     /// Stored samples in `[t0, t1)`, oldest first; one program's when `app` is given (no GPU).
     pub fn hardware_series(&self, t0: i64, t1: i64, app: Option<&str>) -> rusqlite::Result<Vec<(i64, crate::data::HardwareSample)>> {
         let mut stmt = self.conn.prepare_cached(match app {
-            Some(_) => "SELECT ts, cpu, memory, disk, 0.0 FROM hardware_app WHERE ts >= ?1 AND ts < ?2 AND app = ?3 ORDER BY ts",
-            None => "SELECT ts, cpu, memory, disk, gpu FROM hardware WHERE ts >= ?1 AND ts < ?2 AND ?3 IS NULL ORDER BY ts",
+            Some(_) => "SELECT ts, cpu, memory, disk, 0.0, disk_write FROM hardware_app WHERE ts >= ?1 AND ts < ?2 AND app = ?3 ORDER BY ts",
+            None => "SELECT ts, cpu, memory, disk, gpu, disk_write FROM hardware WHERE ts >= ?1 AND ts < ?2 AND ?3 IS NULL ORDER BY ts",
         })?;
-        stmt.query_map(params![t0, t1, app], |r| Ok((r.get(0)?, crate::data::HardwareSample { cpu: r.get(1)?, memory: r.get(2)?, disk: r.get(3)?, gpu: r.get(4)? })))?.collect()
+        stmt.query_map(params![t0, t1, app], |r| Ok((r.get(0)?, crate::data::HardwareSample { cpu: r.get(1)?, memory: r.get(2)?, disk: r.get(3)?, gpu: r.get(4)?, disk_write: r.get(5)? })))?.collect()
     }
 
     /// Programs with stored hardware history since `t0`.
@@ -930,6 +938,31 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_hardware_history_gains_the_write_column_and_keeps_its_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        // The tables as versions up to 1.28 made them.
+        conn.execute_batch(
+            "CREATE TABLE hardware (ts INTEGER PRIMARY KEY, cpu REAL NOT NULL, memory REAL NOT NULL, disk REAL NOT NULL, gpu REAL NOT NULL);
+             CREATE TABLE hardware_app (ts INTEGER NOT NULL, app TEXT NOT NULL, cpu REAL NOT NULL, memory REAL NOT NULL, disk REAL NOT NULL, PRIMARY KEY (ts, app));
+             INSERT INTO hardware VALUES (10, 1.0, 2.0, 3.0, 4.0);
+             INSERT INTO hardware_app VALUES (10, 'a.exe', 1.0, 2.0, 3.0);",
+        )
+        .unwrap();
+        add_hardware_columns(&conn).unwrap();
+        add_hardware_columns(&conn).unwrap(); // every start runs it again
+        let db = Db { conn };
+        let new = crate::data::HardwareSample { cpu: 5.0, memory: 6.0, disk: 7.0, disk_write: Some(2.5), gpu: 8.0 };
+        db.add_hardware(20, &new).unwrap();
+        db.add_hardware_app(20, "a.exe", &new).unwrap();
+        for app in [None, Some("a.exe")] {
+            let rows = db.hardware_series(0, 100, app).unwrap();
+            assert_eq!(rows.iter().map(|(ts, s)| (*ts, s.disk, s.disk_write)).collect::<Vec<_>>(), vec![(10, 3.0, None), (20, 7.0, Some(2.5))]);
+        }
+        // An older version, after a downgrade, still writes its rows.
+        db.conn.execute("INSERT OR REPLACE INTO hardware (ts, cpu, memory, disk, gpu) VALUES (30, 1, 1, 1, 1)", []).unwrap();
+    }
 
     fn delta(app: i64, remote: &str, kind: u8, down: u64, up: u64) -> TrafficDelta {
         TrafficDelta { app_id: app, remote: remote.into(), proto: "Other".into(), kind, down, up }

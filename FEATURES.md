@@ -175,6 +175,7 @@ The full feature list. For an overview, see the [README](README.md).
 <img src="docs/screenshots/hardware.png" alt="Hardware" width="100%" />
 
 - CPU, memory, disk and GPU history with gaps shown honestly and configurable retention.
+- The disk graph draws reads (a lighter shade of the chart colour) and writes (a darker one) separately, for the whole PC and per program. History stored before version 1.29 has only the total and shows as one line.
 - Filter by program to chart one app's CPU, memory and disk usage over time. Demo mode has sample history and programs too.
 
 <a id="integrations"></a>

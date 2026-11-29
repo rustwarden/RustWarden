@@ -227,6 +227,16 @@ pub fn chart_line() -> Color32 {
     custom().map_or_else(|| pick(rgb(0x4a78e8), rgb(0x6a9bf5)), |_| accent())
 }
 
+/// Disk reads in the hardware chart: a lighter shade of the chart line.
+pub fn disk_read() -> Color32 {
+    mix(chart_line(), WHITE, 0.35)
+}
+
+/// Disk writes: a darker shade.
+pub fn disk_write() -> Color32 {
+    mix(chart_line(), Color32::BLACK, 0.3)
+}
+
 pub fn chart_fill() -> Color32 {
     if custom().is_some() {
         let c = chart_line();

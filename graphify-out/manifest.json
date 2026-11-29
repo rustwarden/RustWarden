@@ -84,15 +84,15 @@
     "semantic_hash": ""
   },
   "src/data.rs": {
-    "mtime": 1795949310.114565,
-    "seen": 1795949559.375068,
-    "ast_hash": "3a981b5d252bf410fcaf70f182fafdc7",
+    "mtime": 1795954046.2128294,
+    "seen": 1795954257.4025433,
+    "ast_hash": "412e8c3370dc02c8e02c613e27e8c919",
     "semantic_hash": ""
   },
   "src/demo.rs": {
-    "mtime": 1795949310.116748,
-    "seen": 1795949559.3750708,
-    "ast_hash": "b43fc359c5216d7f81321b981f215601",
+    "mtime": 1795954054.0023088,
+    "seen": 1795954257.4025471,
+    "ast_hash": "31ff4f260133b72cfcc6c7211681ce0c",
     "semantic_hash": ""
   },
   "src/destrules.rs": {
@@ -180,9 +180,9 @@
     "semantic_hash": ""
   },
   "src/live/db.rs": {
-    "mtime": 1795949310.0083106,
-    "seen": 1795949559.3771424,
-    "ast_hash": "d6748c1b887b9dd6b10aa72eef1cf240",
+    "mtime": 1795954046.4333863,
+    "seen": 1795954257.4047062,
+    "ast_hash": "7872461c3e732e7bfa462dc584a0ae02",
     "semantic_hash": ""
   },
   "src/live/dest.rs": {
@@ -228,9 +228,9 @@
     "semantic_hash": ""
   },
   "src/live/hardware.rs": {
-    "mtime": 1793884060.8549595,
-    "seen": 1793964015.027391,
-    "ast_hash": "80487e5c71d0020c1cf148835083cc2f",
+    "mtime": 1795954046.2865646,
+    "seen": 1795954257.4061024,
+    "ast_hash": "7e41dfa6490db1628e3468bf6c4d7084",
     "semantic_hash": ""
   },
   "src/live/lease.rs": {
@@ -240,9 +240,9 @@
     "semantic_hash": ""
   },
   "src/live/mod.rs": {
-    "mtime": 1795949310.1157396,
-    "seen": 1795949559.3787346,
-    "ast_hash": "af91ed022c91adaecf63a34addc4c3c1",
+    "mtime": 1795954046.4613328,
+    "seen": 1795954257.406337,
+    "ast_hash": "851382710a370d974712f0453dbae277",
     "semantic_hash": ""
   },
   "src/live/monitors.rs": {
@@ -528,9 +528,9 @@
     "semantic_hash": ""
   },
   "src/sys/pdh.rs": {
-    "mtime": 1793884060.8898256,
-    "seen": 1793964015.0274816,
-    "ast_hash": "7faa462a537f0b2f412ec213075824fc",
+    "mtime": 1795954046.244452,
+    "seen": 1795954257.4145772,
+    "ast_hash": "ff3120969a1eb01515ce9330941effce",
     "semantic_hash": ""
   },
   "src/sys/qos.rs": {
@@ -582,9 +582,9 @@
     "semantic_hash": ""
   },
   "src/theme.rs": {
-    "mtime": 1795951602.940715,
-    "seen": 1795951791.9968295,
-    "ast_hash": "380e39e576c3751632f9223a8fcd1e39",
+    "mtime": 1795954046.4618697,
+    "seen": 1795954257.416668,
+    "ast_hash": "d3f9dd589be6cf9d89c366a04097b1d8",
     "semantic_hash": ""
   },
   "src/traffic_load.rs": {
@@ -630,9 +630,9 @@
     "semantic_hash": ""
   },
   "src/ui/hardware.rs": {
-    "mtime": 1794912171.7782865,
-    "seen": 1794912358.526446,
-    "ast_hash": "2ee702ea91306d102ba0ef3b395e7c39",
+    "mtime": 1795954046.5252137,
+    "seen": 1795954257.417953,
+    "ast_hash": "5ce5f62a20766a126d3ce74c578daa6a",
     "semantic_hash": ""
   },
   "src/ui/log.rs": {
@@ -720,9 +720,9 @@
     "semantic_hash": ""
   },
   "FEATURES.md": {
-    "mtime": 1795949365.5876708,
-    "seen": 1795949559.3962588,
-    "ast_hash": "a19f4c6595781f6ba516c862be528eb5",
+    "mtime": 1795954053.311176,
+    "seen": 1795954257.4218612,
+    "ast_hash": "4f4ab67cb6fa5d4cb9c1db31d9f35e93",
     "semantic_hash": ""
   },
   "LICENCE.md": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795951602.9417627,
-    "seen": 1795951792.003391,
-    "ast_hash": "3e48bf2269ffff0037cd87fd58cb0254",
+    "mtime": 1795954046.5466003,
+    "seen": 1795954257.4226487,
+    "ast_hash": "9524dcbe30b2747bdaf7fcd7c42a3ba2",
     "semantic_hash": ""
   },
   "assets/flags/ad.png": {
@@ -2298,75 +2298,75 @@
     "semantic_hash": ""
   },
   "docs/screenshots/ask-to-connect.png": {
-    "mtime": 1793884060.83121,
-    "seen": 1793964015.0278497,
-    "ast_hash": "dab742eb6c2f6ba669945a847b5dec2f",
+    "mtime": 1795952163.5431352,
+    "seen": 1795954257.4634624,
+    "ast_hash": "72764c1991267e4d51957a86f1ec5119",
     "semantic_hash": ""
   },
   "docs/screenshots/dns-log.png": {
-    "mtime": 1795951467.4976554,
-    "seen": 1795951792.0441794,
-    "ast_hash": "2776cc412b091bbeb1947dae9ded0890",
+    "mtime": 1795952163.5446925,
+    "seen": 1795954257.463466,
+    "ast_hash": "a26c6b52f6e6fafc651cb752c97ea841",
     "semantic_hash": ""
   },
   "docs/screenshots/hardware.png": {
-    "mtime": 1795951467.499222,
-    "seen": 1795951792.0441825,
-    "ast_hash": "8978154828a958c4aad6f0f78ae1e958",
+    "mtime": 1795952163.545738,
+    "seen": 1795954257.4634695,
+    "ast_hash": "c9fe163ada9ef7ad111d0ca970f0f1f4",
     "semantic_hash": ""
   },
   "docs/screenshots/live-connections.png": {
-    "mtime": 1795951467.5007756,
-    "seen": 1795951792.0441847,
-    "ast_hash": "983a9937437f3bf9700431404fae1520",
+    "mtime": 1795952163.5472848,
+    "seen": 1795954257.4634726,
+    "ast_hash": "be3eb367f09f9e20d7b7a52b08743054",
     "semantic_hash": ""
   },
   "docs/screenshots/log.png": {
-    "mtime": 1795951467.5029304,
-    "seen": 1795951792.0441866,
-    "ast_hash": "d4fe65b5409a607ff02fd5d892260261",
+    "mtime": 1795952163.548853,
+    "seen": 1795954257.4634755,
+    "ast_hash": "7df007276ec217b3b818dee47c765a2f",
     "semantic_hash": ""
   },
   "docs/screenshots/malicious-ip.png": {
-    "mtime": 1793884060.8352835,
-    "seen": 1793964015.0278559,
-    "ast_hash": "01059310a09c95ec52c17706edeb8e33",
+    "mtime": 1795952163.549893,
+    "seen": 1795954257.463478,
+    "ast_hash": "6060cf6fa5220232cded072dd98027b6",
     "semantic_hash": ""
   },
   "docs/screenshots/network-scanner.png": {
-    "mtime": 1795951467.504494,
-    "seen": 1795951792.0445917,
-    "ast_hash": "f5df7a2a41124242ce1d0c92a71f831f",
+    "mtime": 1795952163.5519786,
+    "seen": 1795954257.4636667,
+    "ast_hash": "442f96ad180c9bf20c319722f2d6db7b",
     "semantic_hash": ""
   },
   "docs/screenshots/ping.png": {
-    "mtime": 1795951467.5060596,
-    "seen": 1795951792.0445945,
-    "ast_hash": "d1285306c2ce6bc8bebfff6fa2c9c760",
+    "mtime": 1795952163.5535917,
+    "seen": 1795954257.4636698,
+    "ast_hash": "97bfa8b4f0d80be6391587b6745856c1",
     "semantic_hash": ""
   },
   "docs/screenshots/protect.png": {
-    "mtime": 1794393279.780046,
-    "seen": 1794395058.9173841,
-    "ast_hash": "ae78f1210ed11eb66cca21e80d3a5032",
+    "mtime": 1795952163.5551498,
+    "seen": 1795954257.4636729,
+    "ast_hash": "1460fff0ea54b4305f0ba85b072fa78d",
     "semantic_hash": ""
   },
   "docs/screenshots/speedtest.png": {
-    "mtime": 1795951467.5098143,
-    "seen": 1795951792.0447516,
-    "ast_hash": "babf8c2cc28411d6d953f1fbf105fefb",
+    "mtime": 1795952163.557747,
+    "seen": 1795954257.4636781,
+    "ast_hash": "fa082ed8e7fc8dba876cee0d8739cea2",
     "semantic_hash": ""
   },
   "docs/screenshots/traffic-map.png": {
-    "mtime": 1794393279.7834487,
-    "seen": 1794395058.9173892,
-    "ast_hash": "f7180ee7cd38a0622b8f12a4b681f75b",
+    "mtime": 1795952163.5592868,
+    "seen": 1795954257.463681,
+    "ast_hash": "dc0c282cfd175ac9ff1103481bf55d63",
     "semantic_hash": ""
   },
   "docs/screenshots/traffic.png": {
-    "mtime": 1794393279.7844486,
-    "seen": 1794395058.9173915,
-    "ast_hash": "ac8f0b92ddd6f19c34940663c53a0846",
+    "mtime": 1795952163.560319,
+    "seen": 1795954257.4636831,
+    "ast_hash": "195967c1546175a02d42ad8cdf91c821",
     "semantic_hash": ""
   },
   "plugin-sdk/Cargo.toml": {
@@ -2856,9 +2856,9 @@
     "semantic_hash": ""
   },
   "docs/hardware.md": {
-    "mtime": 1794314387.3411198,
-    "seen": 1794314794.7837677,
-    "ast_hash": "2b691784c9f333ff106bec46e5d9167f",
+    "mtime": 1795954053.3122175,
+    "seen": 1795954257.4243922,
+    "ast_hash": "924e44f3f4cf3834bba2b99780fc5c80",
     "semantic_hash": ""
   },
   "docs/index.md": {
@@ -3024,9 +3024,9 @@
     "semantic_hash": ""
   },
   "docs/screenshots/mark-as-normal-popup.png": {
-    "mtime": 1794396017.1406796,
-    "seen": 1794397018.528053,
-    "ast_hash": "3bfa1da459d3c90a7b013c026a92f858",
+    "mtime": 1795952163.5504196,
+    "seen": 1795954257.4636626,
+    "ast_hash": "f41216e57e9eaef8357b22092436c533",
     "semantic_hash": ""
   },
   ".github/notes/v1.25.1.md": {
@@ -3060,9 +3060,9 @@
     "semantic_hash": ""
   },
   "docs/screenshots/settings-baseline.png": {
-    "mtime": 1795951467.5077188,
-    "seen": 1795951792.0447478,
-    "ast_hash": "a7a58845523d5ab03fd0c081a2e187a9",
+    "mtime": 1795952163.5567274,
+    "seen": 1795954257.463676,
+    "ast_hash": "902f30dc5e9353af19b48e1ae2b44560",
     "semantic_hash": ""
   }
 }

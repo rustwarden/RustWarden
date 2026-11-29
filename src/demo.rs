@@ -1195,7 +1195,13 @@ Whitelisted: no"
                 }
                 let scale = if app.is_some() { 0.4 } else { 1.0 };
                 let (cpu, disk) = (12.0 + 6.0 * n(1) + 14.0 * spike(2, 0.93), 6.0 * n(4) + 80.0 * spike(5, 0.96));
-                Some(HardwareSample { cpu: cpu * scale, memory: 13.8 * scale + 0.3 * n(3), disk: disk * scale, gpu: if app.is_some() { 0.0 } else { 2.0 + 3.0 * n(6) } })
+                Some(HardwareSample {
+                    cpu: cpu * scale,
+                    memory: 13.8 * scale + 0.3 * n(3),
+                    disk: disk * scale,
+                    disk_write: Some(disk * scale * (0.2 + 0.4 * n(8))),
+                    gpu: if app.is_some() { 0.0 } else { 2.0 + 3.0 * n(6) },
+                })
             })
             .collect()
     }
@@ -1208,7 +1214,14 @@ Whitelisted: no"
                 let t = (now_secs - (seconds - 1 - i) as i64).max(0) as u64;
                 let n = |salt: u64| noise(t * 7 + salt);
                 let spike = |salt: u64, p: f32| if n(salt) > p { n(salt + 1) } else { 0.0 };
-                HardwareSample { cpu: 12.0 + 6.0 * n(1) + 14.0 * spike(2, 0.93), memory: 13.8 + 0.3 * n(3), disk: 6.0 * n(4) + 80.0 * spike(5, 0.96), gpu: 2.0 + 3.0 * n(6) + 30.0 * spike(7, 0.95) }
+                let disk = 6.0 * n(4) + 80.0 * spike(5, 0.96);
+                HardwareSample {
+                    cpu: 12.0 + 6.0 * n(1) + 14.0 * spike(2, 0.93),
+                    memory: 13.8 + 0.3 * n(3),
+                    disk,
+                    disk_write: Some(disk * (0.2 + 0.4 * n(8))),
+                    gpu: 2.0 + 3.0 * n(6) + 30.0 * spike(7, 0.95),
+                }
             })
             .collect();
         let last = samples.last().copied().unwrap_or_default();

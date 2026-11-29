@@ -1083,22 +1083,29 @@ impl Backend for LiveBackend {
         let t0 = now - window_secs;
         let rows = self.with_db(|db| db.hardware_series(t0, now + 1, app));
         // Sum per slot, then average, so a slot spanning several rows isn't dominated by one.
-        let mut sums = vec![([0.0_f32; 4], 0u32); buckets];
+        // Per slot: the four sums and their row count, then the write sum and how many rows knew it.
+        let mut sums = vec![([0.0_f32; 4], 0u32, 0.0_f32, 0u32); buckets];
         for (ts, s) in rows {
             // A row stamped `now` lands one past the end; it belongs to the last slot.
             let i = ((((ts - t0) as f64 / window_secs as f64) * buckets as f64) as usize).min(buckets.saturating_sub(1));
-            if let Some((a, n)) = sums.get_mut(i) {
+            if let Some((a, n, write, known)) = sums.get_mut(i) {
                 for (x, v) in a.iter_mut().zip([s.cpu, s.memory, s.disk, s.gpu]) {
                     *x += v;
                 }
                 *n += 1;
+                if let Some(w) = s.disk_write {
+                    *write += w;
+                    *known += 1;
+                }
             }
         }
         sums.into_iter()
-            .map(|(a, n)| {
+            .map(|(a, n, write, known)| {
                 (n > 0).then(|| {
+                    // A slot with any older row can't be split.
+                    let disk_write = (known == n).then(|| write / n as f32);
                     let n = n as f32;
-                    HardwareSample { cpu: a[0] / n, memory: a[1] / n, disk: a[2] / n, gpu: a[3] / n }
+                    HardwareSample { cpu: a[0] / n, memory: a[1] / n, disk: a[2] / n, disk_write, gpu: a[3] / n }
                 })
             })
             .collect()

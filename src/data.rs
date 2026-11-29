@@ -820,7 +820,10 @@ pub struct Device {
 pub struct HardwareSample {
     pub cpu: f32,
     pub memory: f32,
+    /// Disk traffic in MB/s, reads and writes together.
     pub disk: f32,
+    /// The write part of `disk`; `None` in history stored before the two were kept apart.
+    pub disk_write: Option<f32>,
     pub gpu: f32,
 }
 

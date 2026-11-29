@@ -6,7 +6,7 @@ The **Hardware** tab charts your PC's resources over time:
 
 - **CPU Usage**
 - **Memory Usage**
-- **Disk transfer rate** (read and write)
+- **Disk transfer rate**: **reads** in a lighter shade of the chart colour and **writes** in a darker one. History from before version 1.29 only kept the total, and shows as a single line
 - **GPU Usage** and **GPU Memory**
 
 Gaps, such as times when the PC was asleep or RustWarden wasn't running, are shown as gaps rather than joined up.
