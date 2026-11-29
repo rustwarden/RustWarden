@@ -271,7 +271,8 @@ pub fn apply(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name("bold".into()), bold_family);
     ctx.set_fonts(fonts);
     restyle(ctx);
-    ctx.global_style_mut(|style| {
+    // Both of egui's styles: RustWarden can switch between them.
+    ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
         style.text_styles.insert(egui::TextStyle::Body, font(14.0));
         style.text_styles.insert(egui::TextStyle::Button, font(14.0));
@@ -280,6 +281,9 @@ pub fn apply(ctx: &egui::Context) {
 
 /// Re-applies the egui visuals for the current theme; call after `set`.
 pub fn restyle(ctx: &egui::Context) {
+    // Pins egui to RustWarden's theme. Left alone it follows Windows, and when the two differed it drew with a style
+    // none of this had touched: dim text on the wrong background.
+    ctx.set_theme(if is_dark() { egui::Theme::Dark } else { egui::Theme::Light });
     ctx.set_visuals(if is_dark() { egui::Visuals::dark() } else { egui::Visuals::light() });
     ctx.global_style_mut(|style| {
         style.visuals.panel_fill = surface();
@@ -479,6 +483,19 @@ pub fn toast_window(title: &str, fade: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_app_theme_wins_over_the_windows_one() {
+        let ctx = egui::Context::default();
+        super::restyle(&ctx);
+        // Windows set the other way round from RustWarden.
+        let other = if super::is_dark() { egui::Theme::Light } else { egui::Theme::Dark };
+        let windows = egui::RawInput { system_theme: Some(other), ..Default::default() };
+        let mut seen = None;
+        let mut out = ctx.run_ui(windows, |ui| seen = Some(ui.visuals().text_color()));
+        out.textures_delta.clear(); // there is no renderer to give them to
+        assert_eq!(seen, Some(super::text()));
+    }
+
     #[test]
     fn border_hits_edges_corners_and_not_the_middle() {
         let r = (0, 0, 1000, 700);

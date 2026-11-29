@@ -582,9 +582,9 @@
     "semantic_hash": ""
   },
   "src/theme.rs": {
-    "mtime": 1793884060.8929088,
-    "seen": 1793964015.0274909,
-    "ast_hash": "eb161e87f37f7a552109dc886293f3c2",
+    "mtime": 1795951602.940715,
+    "seen": 1795951791.9968295,
+    "ast_hash": "380e39e576c3751632f9223a8fcd1e39",
     "semantic_hash": ""
   },
   "src/traffic_load.rs": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795950922.7549736,
-    "seen": 1795951157.7036982,
-    "ast_hash": "3271250bf0535013d8556867ee58008a",
+    "mtime": 1795951602.9417627,
+    "seen": 1795951792.003391,
+    "ast_hash": "3e48bf2269ffff0037cd87fd58cb0254",
     "semantic_hash": ""
   },
   "assets/flags/ad.png": {
@@ -2304,27 +2304,27 @@
     "semantic_hash": ""
   },
   "docs/screenshots/dns-log.png": {
-    "mtime": 1794396017.1386738,
-    "seen": 1794397018.5275831,
-    "ast_hash": "7b180d476fd477d6fd9138bbe66f2c02",
+    "mtime": 1795951467.4976554,
+    "seen": 1795951792.0441794,
+    "ast_hash": "2776cc412b091bbeb1947dae9ded0890",
     "semantic_hash": ""
   },
   "docs/screenshots/hardware.png": {
-    "mtime": 1794395659.460466,
-    "seen": 1794397018.5275884,
-    "ast_hash": "940256374c61b30169d7c036b203e5d5",
+    "mtime": 1795951467.499222,
+    "seen": 1795951792.0441825,
+    "ast_hash": "8978154828a958c4aad6f0f78ae1e958",
     "semantic_hash": ""
   },
   "docs/screenshots/live-connections.png": {
-    "mtime": 1794396017.1396792,
-    "seen": 1794397018.5275917,
-    "ast_hash": "98a945b6b1356143ff69ae8604d69f7f",
+    "mtime": 1795951467.5007756,
+    "seen": 1795951792.0441847,
+    "ast_hash": "983a9937437f3bf9700431404fae1520",
     "semantic_hash": ""
   },
   "docs/screenshots/log.png": {
-    "mtime": 1794395659.464588,
-    "seen": 1794397018.5275955,
-    "ast_hash": "108f4dbf0df9e4bcdc327c9283004967",
+    "mtime": 1795951467.5029304,
+    "seen": 1795951792.0441866,
+    "ast_hash": "d4fe65b5409a607ff02fd5d892260261",
     "semantic_hash": ""
   },
   "docs/screenshots/malicious-ip.png": {
@@ -2334,15 +2334,15 @@
     "semantic_hash": ""
   },
   "docs/screenshots/network-scanner.png": {
-    "mtime": 1794393279.7766078,
-    "seen": 1794395058.9173772,
-    "ast_hash": "5bc9d7d3ac572dd44a788bcfa23466a7",
+    "mtime": 1795951467.504494,
+    "seen": 1795951792.0445917,
+    "ast_hash": "f5df7a2a41124242ce1d0c92a71f831f",
     "semantic_hash": ""
   },
   "docs/screenshots/ping.png": {
-    "mtime": 1794396017.143247,
-    "seen": 1794397018.5282557,
-    "ast_hash": "eccf818fe99baae48e7e0f39fc04a65b",
+    "mtime": 1795951467.5060596,
+    "seen": 1795951792.0445945,
+    "ast_hash": "d1285306c2ce6bc8bebfff6fa2c9c760",
     "semantic_hash": ""
   },
   "docs/screenshots/protect.png": {
@@ -2352,9 +2352,9 @@
     "semantic_hash": ""
   },
   "docs/screenshots/speedtest.png": {
-    "mtime": 1794396017.144813,
-    "seen": 1794397018.5284638,
-    "ast_hash": "c9f2dde0473d9995f2b9f08592f0721a",
+    "mtime": 1795951467.5098143,
+    "seen": 1795951792.0447516,
+    "ast_hash": "babf8c2cc28411d6d953f1fbf105fefb",
     "semantic_hash": ""
   },
   "docs/screenshots/traffic-map.png": {
@@ -3057,6 +3057,12 @@
     "mtime": 1795949549.6153562,
     "seen": 1795949559.3961096,
     "ast_hash": "69ebf8636e079b1ffe6a2885ba567bda",
+    "semantic_hash": ""
+  },
+  "docs/screenshots/settings-baseline.png": {
+    "mtime": 1795951467.5077188,
+    "seen": 1795951792.0447478,
+    "ast_hash": "a7a58845523d5ab03fd0c081a2e187a9",
     "semantic_hash": ""
   }
 }
