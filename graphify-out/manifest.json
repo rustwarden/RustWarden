@@ -414,9 +414,9 @@
     "semantic_hash": ""
   },
   "src/shots.rs": {
-    "mtime": 1795949365.579461,
-    "seen": 1795949559.3841567,
-    "ast_hash": "62e0cd4c158a94ea9384a7f3c773530f",
+    "mtime": 1795950922.753378,
+    "seen": 1795951157.690593,
+    "ast_hash": "6553b27873ea38f64c116afa210f0f13",
     "semantic_hash": ""
   },
   "src/snapshot.rs": {
@@ -708,9 +708,9 @@
     "semantic_hash": ""
   },
   "src/widgets.rs": {
-    "mtime": 1794913022.6001644,
-    "seen": 1794913879.454402,
-    "ast_hash": "28ecc11b7bb3d9a3a72efd9b2e7955cf",
+    "mtime": 1795951109.3432176,
+    "seen": 1795951157.7011101,
+    "ast_hash": "013ba46f6e20333b4ebf8425bb0fa2ab",
     "semantic_hash": ""
   },
   "AGENTS.md": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795949365.5886774,
-    "seen": 1795949559.397051,
-    "ast_hash": "4f10effd17910edc133d42cc2ffaa0eb",
+    "mtime": 1795950922.7549736,
+    "seen": 1795951157.7036982,
+    "ast_hash": "3271250bf0535013d8556867ee58008a",
     "semantic_hash": ""
   },
   "assets/flags/ad.png": {

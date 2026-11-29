@@ -555,6 +555,17 @@ impl Dialog<'_> {
     /// Draws the dialog this frame; false once the user closed it (X or Esc).
     pub fn show(self, ctx: &egui::Context, add: impl FnOnce(&mut Ui)) -> bool {
         let id = egui::ViewportId::from_hash_of(("dialog", self.title));
+        // Screenshot runs embed viewports: eframe never answers a screenshot request for an immediate viewport, so the
+        // dialog is drawn inside the main window and captured with it.
+        if ctx.embed_viewports() {
+            let frame = egui::Frame::new().fill(theme::surface_solid()).stroke(Stroke::new(1.0, theme::border())).corner_radius(8);
+            let margin = if self.flush || !self.decorated { egui::Margin::ZERO } else { egui::Margin::same(14) };
+            egui::Window::new(self.title).id(id.0).title_bar(self.decorated).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).frame(frame).show(ctx, |ui| {
+                dialog_style(ui);
+                egui::Frame::NONE.inner_margin(margin).show(ui, add);
+            });
+            return true;
+        }
         let frame = ctx.cumulative_frame_nr();
         let mut st: DialogState = ctx.data(|d| d.get_temp(id.0)).unwrap_or_default();
         if st.shown_frame + 1 < frame {
@@ -769,6 +780,21 @@ pub fn column_handles(ui: &mut Ui, id: &str, head: Rect, edges: &mut [f32], lo: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_embedded_dialog_draws_inside_the_main_window() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(true);
+        let (mut open, mut drawn) = (false, None);
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                open = super::dialog("Settings").flush().show(ui.ctx(), |ui| drawn = Some(ui.allocate_exact_size(egui::vec2(912.0, 584.0), egui::Sense::hover()).0.size()));
+            });
+            out.textures_delta.clear(); // there is no renderer to give them to
+        }
+        assert!(open);
+        assert_eq!(drawn, Some(egui::vec2(912.0, 584.0)));
+    }
+
     #[test]
     fn toast_wraps_at_a_readable_width() {
         assert_eq!(super::toast_wrap_width(1190.0), 560.0);

@@ -22,8 +22,8 @@ enum Window {
     Threat,
     /// The alert popup most recently added.
     Popup,
-    /// The Settings dialog.
-    Settings,
+    /// The main window with a dialog drawn inside it.
+    Dialog,
 }
 
 type Setup = fn(&mut RustWarden);
@@ -76,7 +76,7 @@ const SCREENS: &[(&str, Setup, Window)] = &[
             (app.settings_section, app.settings_tab) = (Some(4), 1);
             app.dialog = Some(Dialog::Settings(Box::new(draft)));
         },
-        Window::Settings,
+        Window::Dialog,
     ),
 ];
 
@@ -147,6 +147,8 @@ impl Shots {
             app.popup_info = None;
             app.ask_info = None;
             app.dialog = None;
+            // A dialog's own window can't be captured, so it is drawn inside the main one for its screen.
+            ctx.set_embed_viewports(matches!(window, Window::Dialog));
             setup(app);
         }
         self.frame += 1;
@@ -161,11 +163,10 @@ impl Shots {
 
     fn capture(&self, app: &RustWarden, ctx: &egui::Context, name: &str, window: Window) {
         let viewport = match window {
-            Window::Main => ViewportId::ROOT,
+            Window::Main | Window::Dialog => ViewportId::ROOT,
             Window::Ask => app.asks.last().map_or(ViewportId::ROOT, |(id, _)| ViewportId::from_hash_of(("ask", *id))),
             Window::Threat => app.threats.last().map_or(ViewportId::ROOT, |(id, _, _)| ViewportId::from_hash_of(("threat", *id))),
             Window::Popup => app.popups.last().map_or(ViewportId::ROOT, |(id, _, _)| ViewportId::from_hash_of(("popup", *id))),
-            Window::Settings => ViewportId::from_hash_of(("dialog", "Settings")),
         };
         let path = self.dir.join(format!("{name}.png"));
         let pending = self.pending.clone();
