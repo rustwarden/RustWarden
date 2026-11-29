@@ -40,6 +40,7 @@ const SCREENS: &[(&str, Setup, Window)] = &[
     ("dns-log", |app| app.tab = Tab::Dns, Window::Main),
     ("speedtest", |app| app.tab = Tab::Plugin(1), Window::Main),
     ("ping", |app| app.tab = Tab::Plugin(0), Window::Main),
+    ("baseline", |app| app.open_baseline("demo.exe"), Window::Main),
     (
         "ask-to-connect",
         |app| {

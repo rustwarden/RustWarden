@@ -186,6 +186,7 @@ impl RustWarden {
         let mut read: Option<u64> = None;
         let mut whois: Option<String> = None;
         let mut app_info: Option<(String, egui::Pos2)> = None;
+        let mut baseline_of: Option<String> = None;
         let mut go: Option<Alert> = None;
         let mut normal: Option<u64> = None;
         let known: std::collections::HashMap<&str, (&str, &str)> = self.protect.apps.iter().map(|a| (a.name.as_str(), (a.key.as_str(), a.path.as_str()))).collect();
@@ -323,21 +324,28 @@ impl RustWarden {
                     }
 
                     p.text(pos2(r.right() - 26.0, title_y), Align2::RIGHT_CENTER, &alert.time, theme::font(15.0), theme::text_dim());
-                    // Same action as on the Traffic graph's alert popup.
-                    if alert.anomaly {
-                        let g = p.layout_no_wrap("Mark as normal".into(), theme::font(14.0), theme::text_dim());
-                        let b = Rect::from_min_size(pos2(r.right() - 26.0 - g.size().x, r.bottom() - 30.0), g.size());
-                        let br = ui.interact(b, ui.scope_id().with(("normal", alert.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    // Links at the card's bottom right, laid out from the right edge.
+                    let mut link_right = r.right() - 26.0;
+                    let mut link = |ui: &mut egui::Ui, label: &str, id: &str| {
+                        let g = p.layout_no_wrap(label.into(), theme::font(14.0), theme::text_dim());
+                        let b = Rect::from_min_size(pos2(link_right - g.size().x, r.bottom() - 30.0), g.size());
+                        link_right = b.left() - 18.0;
+                        let br = ui.interact(b, ui.scope_id().with((id, alert.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                         let ink = if br.hovered() { theme::text() } else { theme::text_dim() };
                         p.galley(b.min, g, ink);
                         if br.hovered() {
                             p.hline(b.x_range(), b.bottom(), Stroke::new(1.0, ink));
                         }
-                        if br.clicked() {
-                            normal = Some(alert.id);
-                        }
+                        br.clicked()
+                    };
+                    // Same action as on the Traffic graph's alert popup.
+                    if alert.anomaly && link(ui, "Mark as normal", "normal") {
+                        normal = Some(alert.id);
                     }
-                    if resp.clicked() && !badge_clicked && whois.is_none() && app_info.is_none() && normal.is_none() {
+                    if crate::live::alerts::from_baseline(&alert.kind) && link(ui, "View baseline", "baseline") {
+                        baseline_of = Some(alert.app.clone());
+                    }
+                    if resp.clicked() && !badge_clicked && whois.is_none() && app_info.is_none() && normal.is_none() && baseline_of.is_none() {
                         if alert.unread {
                             read = Some(alert.id);
                         }
@@ -367,6 +375,9 @@ impl RustWarden {
         }
         if let Some(id) = normal {
             self.mark_alert_normal(id);
+        }
+        if let Some(app) = baseline_of {
+            self.open_baseline(&app);
         }
         if let Some(id) = read {
             self.run_bg(move |b| {

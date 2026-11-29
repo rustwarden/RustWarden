@@ -48,6 +48,11 @@ pub enum AlertKind {
 
 /// Keys of the alerts that carry a "Mark as normal" action: the behaviour-baseline ones, DNS tunnelling
 /// (marking it normal stops alerts for that domain) and beaconing (it adds the program and address to the ignore list).
+/// Whether an alert, by the label it shows, came from the behaviour baseline.
+pub fn from_baseline(label: &str) -> bool {
+    [AlertKind::AnomalyContact, AlertKind::AnomalyVolume, AlertKind::AnomalyHour].iter().any(|k| AlertKind::label_for_key(k.key()) == label)
+}
+
 pub fn can_mark_normal(key: &str) -> bool {
     matches!(key, "new_contact" | "volume_spike" | "unusual_hour" | "dns_tunnel" | "beaconing")
 }

@@ -146,8 +146,9 @@ pub struct TrafficFilter {
 }
 
 /// Which app icon to draw. Real code would extract the executable's icon.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum AppIcon {
+    #[default]
     Generic,
     Gear,
     Chrome,
@@ -604,6 +605,108 @@ pub struct Alert {
     /// Raised by the behaviour baseline or DNS tunnelling detection: it can be marked as normal, which teaches the
     /// baseline (or stops alerts for that domain). On a popup, `id` 0 is a test alert with nothing to mark.
     pub anomaly: bool,
+}
+
+/// Whether the behaviour baseline is running, for the Baseline view.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum BaselinePower {
+    /// Off, with nothing kept.
+    #[default]
+    Never,
+    /// Off; what it learned is kept for this many more days (0: it starts over when switched on).
+    Off {
+        forgets_in_days: u32,
+    },
+    On,
+}
+
+/// One program in the Baseline view. Volumes are internet bytes.
+#[derive(Clone, Debug, Default)]
+pub struct BaselineApp {
+    pub id: i64,
+    /// [`FirewallApp::key`].
+    pub key: String,
+    pub name: String,
+    pub path: String,
+    pub icon: AppIcon,
+    /// Days of learning still to go; `None` once it is active.
+    pub learning_days_left: Option<u32>,
+    /// Old enough for the volume and hour checks.
+    pub enough_history: bool,
+    /// The median day, today so far, and the level a day must pass to raise an alert.
+    pub usual_day: f64,
+    pub today: f64,
+    pub limit: f64,
+    /// Entries that raised an alert and haven't been marked as normal.
+    pub flagged: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BaselineOverview {
+    pub power: BaselinePower,
+    pub apps: Vec<BaselineApp>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BaselineKind {
+    Country,
+    Domain,
+    Network,
+    /// An hour of the day that raised an alert.
+    Hour,
+    /// A day whose volume raised an alert.
+    Volume,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BaselineMark {
+    Usual,
+    Flagged,
+    Normal,
+}
+
+/// One thing the baseline holds about a program.
+#[derive(Clone, Debug)]
+pub struct BaselineEntry {
+    pub kind: BaselineKind,
+    /// The stored value, which actions name it by.
+    pub value: String,
+    pub label: String,
+    pub country: Option<Country>,
+    pub first_seen: i64,
+    pub last_seen: i64,
+    pub mark: BaselineMark,
+}
+
+#[derive(Clone, Debug)]
+pub struct BaselineDetail {
+    pub app: BaselineApp,
+    /// Bytes a day, oldest first; the last is today so far.
+    pub daily: Vec<f64>,
+    /// For each hour of the day, on how many of the `days_seen` earlier days the program was busy in it.
+    pub active_days: [u32; 24],
+    pub days_seen: u32,
+    /// Flagged first, then the most recently seen.
+    pub entries: Vec<BaselineEntry>,
+}
+
+/// A change made from the Baseline view; `app` is [`BaselineApp::id`].
+#[derive(Clone, Debug)]
+pub enum BaselineAction {
+    MarkNormal {
+        app: i64,
+        kind: BaselineKind,
+        value: String,
+    },
+    Forget {
+        app: i64,
+        kind: BaselineKind,
+        value: String,
+    },
+    /// Forget everything about one program and learn it again.
+    ResetApp {
+        app: i64,
+    },
 }
 
 impl Alert {
@@ -1154,6 +1257,12 @@ pub trait Backend: Send + Sync {
     fn mark_alert_normal(&self, _id: u64) -> bool {
         false
     }
+    /// Every program the behaviour baseline knows. This and the next read the database, so callers run them off the UI thread.
+    fn baseline_overview(&self) -> Result<BaselineOverview, String>;
+    /// One program's baseline; `None` when it is no longer listed.
+    fn baseline_detail(&self, app: i64) -> Result<Option<BaselineDetail>, String>;
+    /// Applies one change. Waits for a baseline check in progress, so callers run it off the UI thread.
+    fn baseline_act(&self, action: &BaselineAction) -> Result<(), String>;
     /// `0` ends a snooze early.
     fn snooze_alerts(&self, minutes: u32);
     fn alerts_snoozed(&self) -> bool {

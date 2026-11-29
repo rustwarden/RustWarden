@@ -11,7 +11,7 @@ use super::db::{AppRecord, BASE_ALERTED, BASE_LEARNED, BASE_NORMAL, BaselineItem
 use super::geo::Geo;
 use super::store::{Shared, Urgency, lock};
 use crate::clock;
-use crate::data::StatusNote;
+use crate::data::{BaselineAction, BaselineApp, BaselineDetail, BaselineEntry, BaselineKind, BaselineMark, BaselineOverview, BaselinePower, StatusNote};
 use crate::settings::{NetInfoSource, Settings};
 use crate::util::fmt_bytes;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -41,6 +41,8 @@ const KV_SINCE: &str = "baseline_since";
 const KV_OFF_AT: &str = "baseline_off_at";
 /// Earlier pauses as "start-end" pairs separated by commas: time that doesn't count toward learning.
 const KV_PAUSES: &str = "baseline_pauses";
+/// Followed by a program's id: when the user last reset that program, which starts its learning again.
+const KV_APP_SINCE: &str = "baseline_app_since_";
 /// Left off for longer than this, the baseline starts over.
 const FORGET_AFTER: i64 = 30 * DAY;
 /// How many known values an alert names as "usual".
@@ -110,6 +112,41 @@ pub fn active_days_by_hour(active: &[(i64, u32)]) -> [u32; 24] {
         }
     }
     out
+}
+
+/// Bytes for each of the `days` full days before today (oldest first, quiet days zero), and today's so far.
+fn daily_volume(buckets: &[(i64, f64)], now: i64, days: u32) -> (Vec<f64>, f64) {
+    let (today, _) = local_day_hour(now);
+    let mut per_day: BTreeMap<i64, f64> = BTreeMap::new();
+    for &(ts, bytes) in buckets {
+        *per_day.entry(local_day_hour(ts).0).or_default() += bytes;
+    }
+    let history = (today - i64::from(days)..today).map(|d| per_day.get(&d).copied().unwrap_or(0.0)).collect();
+    (history, per_day.get(&today).copied().unwrap_or(0.0))
+}
+
+/// For each hour of the day, on how many earlier days since `from` the program was active in it, and the bytes it has
+/// moved in the current hour.
+fn hour_activity(buckets: &[(i64, f64)], from: i64, now: i64) -> ([u32; 24], f64) {
+    let (today, hour) = local_day_hour(now);
+    let mut current = 0.0;
+    let mut active = Vec::new();
+    for (ts, bytes) in buckets.iter().filter(|(ts, b)| *ts >= from && *b > 0.0) {
+        let (day, h) = local_day_hour(*ts);
+        if day == today {
+            if h == hour {
+                current += bytes;
+            }
+            continue;
+        }
+        active.push((day, h));
+    }
+    (active_days_by_hour(&active), current)
+}
+
+/// How many days of a program's history the hour check judges against.
+fn hour_days(first_seen: i64, now: i64, baseline_days: u32) -> u32 {
+    i64::from(baseline_days).min((now - first_seen) / DAY).max(1) as u32
 }
 
 /// The alert text for a country the baseline didn't know, with the usual ones named.
@@ -209,7 +246,7 @@ impl Worker {
     /// so switching it on doesn't raise an alert for everything long-known programs ever did. Time the
     /// baseline was off doesn't count.
     fn learning(&self, app: &AppRecord, now: i64, s: &Settings) -> bool {
-        let start = app.first_seen.max(self.since);
+        let start = app.first_seen.max(self.since).max(app_since(&self.db, app.id));
         learning(start + paused_since(&self.pauses, start, now), now, s.baseline_learn_days)
     }
 
@@ -297,12 +334,7 @@ impl Worker {
     /// Raises a volume spike once a day: today's bytes so far against the median and spread of the last `baseline_days` full days.
     fn check_volume(&mut self, app: &AppRecord, buckets: &[(i64, f64)], now: i64, s: &Settings) {
         let (today, _) = local_day_hour(now);
-        let mut days: BTreeMap<i64, f64> = BTreeMap::new();
-        for &(ts, bytes) in buckets {
-            *days.entry(local_day_hour(ts).0).or_default() += bytes;
-        }
-        let history: Vec<f64> = (today - i64::from(s.baseline_days)..today).map(|d| days.get(&d).copied().unwrap_or(0.0)).collect();
-        let used = days.get(&today).copied().unwrap_or(0.0);
+        let (history, used) = daily_volume(buckets, now, s.baseline_days);
         let limit = volume_limit(&history);
         if used <= limit {
             return;
@@ -324,25 +356,13 @@ impl Worker {
 
     /// Raises an alert when the program is busy now at an hour it has almost never been active in.
     fn check_hours(&mut self, app: &AppRecord, buckets: &[(i64, f64)], now: i64, s: &Settings) {
-        let (today, hour) = local_day_hour(now);
-        let from = now - i64::from(s.baseline_days) * DAY;
-        let mut current = 0.0;
-        let mut active = Vec::new();
-        for (ts, bytes) in buckets.iter().filter(|(ts, b)| *ts >= from && *b > 0.0) {
-            let (day, h) = local_day_hour(*ts);
-            if day == today {
-                if h == hour {
-                    current += bytes;
-                }
-                continue;
-            }
-            active.push((day, h));
-        }
+        let (_, hour) = local_day_hour(now);
+        let (active, current) = hour_activity(buckets, now - i64::from(s.baseline_days) * DAY, now);
         if current < BUSY_HOUR {
             return;
         }
-        let days = (i64::from(s.baseline_days)).min((now - app.first_seen) / DAY).max(1) as u32;
-        let days_active = active_days_by_hour(&active)[hour as usize];
+        let days = hour_days(app.first_seen, now, s.baseline_days);
+        let days_active = active[hour as usize];
         if !unusual_hour(days_active, days) {
             return;
         }
@@ -439,6 +459,7 @@ fn start_over(db: &Db, keep_normal: bool) -> rusqlite::Result<()> {
         db.kv_set(key, "")?;
     }
     db.kv_set(KV_SINCE, "0")?;
+    db.kv_delete_prefix(KV_APP_SINCE)?;
     skip_to_now(db)
 }
 
@@ -468,6 +489,158 @@ fn format_pauses(pauses: &[(i64, i64)]) -> String {
 /// Seconds of `[start, now)` the baseline was off.
 fn paused_since(pauses: &[(i64, i64)], start: i64, now: i64) -> i64 {
     pauses.iter().map(|&(a, b)| (b.min(now) - a.max(start)).max(0)).sum()
+}
+
+/// When the user last reset this program's baseline; 0 if never.
+fn app_since(db: &Db, app_id: i64) -> i64 {
+    stored_time(db, &format!("{KV_APP_SINCE}{app_id}")).unwrap_or(0)
+}
+
+// ---- the Baseline view ----
+
+fn dim_of(kind: BaselineKind) -> &'static str {
+    match kind {
+        BaselineKind::Country => DIM_COUNTRY,
+        BaselineKind::Domain => DIM_DOMAIN,
+        BaselineKind::Network => DIM_ASN,
+        BaselineKind::Hour => DIM_HOUR,
+        BaselineKind::Volume => DIM_VOLUME,
+    }
+}
+
+fn kind_of(dim: &str) -> Option<BaselineKind> {
+    [BaselineKind::Country, BaselineKind::Domain, BaselineKind::Network, BaselineKind::Hour, BaselineKind::Volume].into_iter().find(|k| dim_of(*k) == dim)
+}
+
+/// Everything the view needs, read once for all programs.
+struct Snapshot {
+    power: BaselinePower,
+    now: i64,
+    /// The time learning is counted up to: when it was switched off, while it is off.
+    learn_now: i64,
+    since: i64,
+    pauses: Vec<(i64, i64)>,
+    apps: Vec<AppRecord>,
+    history: HashMap<i64, Vec<(i64, f64)>>,
+    items: HashMap<i64, Vec<BaselineItem>>,
+}
+
+impl Snapshot {
+    fn read(db: &Db, s: &Settings, now: i64) -> rusqlite::Result<Self> {
+        let since = stored_time(db, KV_SINCE);
+        let off_at = stored_time(db, KV_OFF_AT);
+        let power = if s.baseline {
+            BaselinePower::On
+        } else if since.is_some() {
+            let left = FORGET_AFTER - off_at.map_or(0, |off| now - off);
+            BaselinePower::Off { forgets_in_days: ((left.max(0) + DAY - 1) / DAY) as u32 }
+        } else {
+            BaselinePower::Never
+        };
+        let mut items: HashMap<i64, Vec<BaselineItem>> = HashMap::new();
+        for (app, item) in db.behaviour_items()? {
+            items.entry(app).or_default().push(item);
+        }
+        // Programs the user hid, or keeps off the record, stay out of this view too.
+        let incognito: Vec<String> = s.incognito_apps.iter().map(|p| p.to_lowercase()).collect();
+        let mut apps = db.apps()?;
+        apps.retain(|a| !incognito.contains(&a.key) && !s.hidden_apps.contains(&a.key));
+        let history = db.wan_buckets(now - (i64::from(s.baseline_days) + 1) * DAY, now + 1)?;
+        Ok(Self {
+            power,
+            now,
+            learn_now: if s.baseline { now } else { off_at.unwrap_or(now) },
+            // Switched on and not yet checked: learning starts now.
+            since: since.unwrap_or(if s.baseline { now } else { 0 }),
+            pauses: stored_pauses(db),
+            apps,
+            history,
+            items,
+        })
+    }
+
+    /// The view lists a program the baseline holds something about, or one with traffic to judge.
+    fn listed(&self, app: &AppRecord) -> bool {
+        self.items.contains_key(&app.id) || self.history.contains_key(&app.id)
+    }
+
+    fn summary(&self, db: &Db, s: &Settings, app: &AppRecord) -> BaselineApp {
+        let buckets = self.history.get(&app.id).map_or(&[][..], Vec::as_slice);
+        let (history, today) = daily_volume(buckets, self.now, s.baseline_days);
+        let learning_days_left = (self.power != BaselinePower::Never)
+            .then(|| {
+                let start = app.first_seen.max(self.since).max(app_since(db, app.id));
+                let ends = start + paused_since(&self.pauses, start, self.learn_now) + i64::from(s.baseline_learn_days) * DAY;
+                let left = ends - self.learn_now;
+                (left > 0).then(|| ((left + DAY - 1) / DAY) as u32)
+            })
+            .flatten();
+        BaselineApp {
+            id: app.id,
+            key: app.key.clone(),
+            name: app.name.clone(),
+            path: app.path.clone(),
+            icon: super::apps::icon_for(&app.path),
+            learning_days_left,
+            enough_history: self.now - app.first_seen >= STATS_MIN_DAYS * DAY,
+            usual_day: median(&history),
+            today,
+            limit: volume_limit(&history),
+            flagged: self.items.get(&app.id).map_or(0, |i| i.iter().filter(|i| i.state == BASE_ALERTED).count()),
+        }
+    }
+}
+
+pub fn overview(db: &Db, s: &Settings, now: i64) -> rusqlite::Result<BaselineOverview> {
+    let snap = Snapshot::read(db, s, now)?;
+    let apps = snap.apps.iter().filter(|a| snap.listed(a)).map(|a| snap.summary(db, s, a)).collect();
+    Ok(BaselineOverview { power: snap.power, apps })
+}
+
+/// One program's baseline; `networks` names AS numbers where the name is already known.
+pub fn detail(db: &Db, s: &Settings, app_id: i64, now: i64, networks: &HashMap<String, String>) -> rusqlite::Result<Option<BaselineDetail>> {
+    let snap = Snapshot::read(db, s, now)?;
+    let Some(app) = snap.apps.iter().find(|a| a.id == app_id && snap.listed(a)) else { return Ok(None) };
+    let summary = snap.summary(db, s, app);
+    let buckets = snap.history.get(&app.id).map_or(&[][..], Vec::as_slice);
+    let (mut daily, today) = daily_volume(buckets, now, s.baseline_days);
+    daily.push(today);
+    let (active_days, _) = hour_activity(buckets, now - i64::from(s.baseline_days) * DAY, now);
+    let mut entries: Vec<BaselineEntry> = snap.items.get(&app.id).into_iter().flatten().filter_map(|i| entry(i, networks)).collect();
+    entries.sort_by(|a, b| (b.mark == BaselineMark::Flagged).cmp(&(a.mark == BaselineMark::Flagged)).then_with(|| b.last_seen.cmp(&a.last_seen)).then_with(|| a.label.cmp(&b.label)));
+    Ok(Some(BaselineDetail { app: summary, daily, active_days, days_seen: hour_days(app.first_seen, now, s.baseline_days), entries }))
+}
+
+fn entry(i: &BaselineItem, networks: &HashMap<String, String>) -> Option<BaselineEntry> {
+    let kind = kind_of(&i.dim)?;
+    let country = (kind == BaselineKind::Country).then(|| super::store::country_of(&i.val)).flatten();
+    let label = match kind {
+        BaselineKind::Country => country.map_or_else(|| i.val.clone(), |c| c.name().to_owned()),
+        BaselineKind::Domain => i.val.clone(),
+        BaselineKind::Network => networks.get(&i.val).map_or_else(|| i.val.clone(), |name| format!("{} \u{b7} {name}", i.val)),
+        BaselineKind::Hour => format!("Active at {:0>2}:00", i.val),
+        // The value is the local day number; noon keeps it on that date in any time zone.
+        BaselineKind::Volume => i.val.parse::<i64>().map_or_else(|_| i.val.clone(), |day| format!("Traffic spike on {}", clock::fmt_date(day * DAY + DAY / 2))),
+    };
+    let mark = match i.state {
+        BASE_ALERTED => BaselineMark::Flagged,
+        BASE_NORMAL => BaselineMark::Normal,
+        _ => BaselineMark::Usual,
+    };
+    Some(BaselineEntry { kind, value: i.val.clone(), label, country, first_seen: i.first_seen, last_seen: i.last_seen, mark })
+}
+
+/// Applies a change from the view. False when the entry it names is already gone.
+pub fn act(db: &Db, action: &BaselineAction, now: i64) -> rusqlite::Result<bool> {
+    match action {
+        BaselineAction::MarkNormal { app, kind, value } => db.mark_item_normal(*app, dim_of(*kind), value, now),
+        BaselineAction::Forget { app, kind, value } => db.delete_baseline_item(*app, dim_of(*kind), value),
+        BaselineAction::ResetApp { app } => db.transaction(|db| {
+            db.forget_app_baseline(*app)?;
+            db.kv_set(&format!("{KV_APP_SINCE}{app}"), &now.to_string())?;
+            Ok(true)
+        }),
+    }
 }
 
 /// Marks an alert raised while its program is learning, which is only logged.
@@ -682,6 +855,95 @@ mod tests {
         assert_eq!(switch_on(&db, 5000).unwrap(), (1000, vec![]));
         assert_eq!(db.kv_get(KV_CURSOR).as_deref(), Some("600"));
         assert_eq!(db.baseline_items(1, DIM_COUNTRY).unwrap(), vec![item(DIM_COUNTRY, "DE", BASE_LEARNED, 1000)]);
+    }
+
+    /// A database with one program, first seen `age` days ago, that moved `mb` MB to one address on each of them.
+    fn one_program(age: i64, now: i64) -> Db {
+        let mut db = Db::memory();
+        let id = db.insert_app(&AppRecord { key: r"c:\a\tool.exe".into(), path: r"C:\a\tool.exe".into(), name: "tool.exe".into(), first_seen: now - age * DAY, ..Default::default() }).unwrap();
+        for d in 0..age {
+            let row = crate::live::db::TrafficDelta { app_id: id, remote: "203.0.113.7".into(), proto: "TCP".into(), kind: crate::live::db::KIND_WAN, down: (10.0 * MB) as u64, up: 0 };
+            db.add_traffic(now - d * DAY - 60, &[row]).unwrap();
+        }
+        db
+    }
+
+    fn switched_on_settings() -> Settings {
+        let mut s = Settings::default();
+        s.baseline = true;
+        s
+    }
+
+    #[test]
+    fn the_view_shows_status_volume_and_entries() {
+        let now = clock::now_unix();
+        let db = one_program(20, now);
+        let s = switched_on_settings();
+        switch_on(&db, now - 20 * DAY).unwrap();
+        let id = db.apps().unwrap()[0].id;
+        db.save_baseline_item(id, &item(DIM_COUNTRY, "DE", BASE_LEARNED, now - 100)).unwrap();
+        db.save_baseline_item(id, &item(DIM_ASN, "AS64500", BASE_ALERTED, now - 200)).unwrap();
+        db.save_baseline_item(0, &item("dns_tunnel", "example.com", BASE_ALERTED, now)).unwrap();
+        let o = overview(&db, &s, now).unwrap();
+        assert_eq!(o.power, BaselinePower::On);
+        let [app] = &o.apps[..] else { panic!("{:?}", o.apps) };
+        assert_eq!((app.flagged, app.learning_days_left, app.enough_history), (1, None, true));
+        assert!(app.today > 0.0 && app.limit >= VOLUME_FLOOR);
+        let names = HashMap::from([("AS64500".to_owned(), "Example Net".to_owned())]);
+        let d = detail(&db, &s, id, now, &names).unwrap().unwrap();
+        assert_eq!(d.daily.len(), s.baseline_days as usize + 1);
+        assert_eq!(d.daily.last().copied(), Some(d.app.today));
+        let labels: Vec<&str> = d.entries.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(labels, ["AS64500 \u{b7} Example Net", "Germany"], "flagged first");
+        assert!(detail(&db, &s, id + 1, now, &names).unwrap().is_none());
+        let mut hidden = s.clone();
+        hidden.hidden_apps = vec![r"c:\a\tool.exe".into()];
+        assert!(overview(&db, &hidden, now).unwrap().apps.is_empty());
+        let mut incognito = s;
+        incognito.incognito_apps = vec![r"C:\a\Tool.exe".into()];
+        assert!(overview(&db, &incognito, now).unwrap().apps.is_empty());
+    }
+
+    #[test]
+    fn the_view_acts_on_entries_and_resets_one_program() {
+        let now = clock::now_unix();
+        let db = one_program(20, now);
+        let s = switched_on_settings();
+        switch_on(&db, now - 20 * DAY).unwrap();
+        let id = db.apps().unwrap()[0].id;
+        db.save_baseline_item(id, &item(DIM_COUNTRY, "DE", BASE_ALERTED, now)).unwrap();
+        db.save_baseline_item(id, &item(DIM_DOMAIN, "example.com", BASE_LEARNED, now)).unwrap();
+        db.save_baseline_item(id + 1, &item(DIM_DOMAIN, "other.example", BASE_LEARNED, now)).unwrap();
+        let entry = |kind, value: &str| (id, kind, value.to_owned());
+        let (app, kind, value) = entry(BaselineKind::Country, "DE");
+        assert!(act(&db, &BaselineAction::MarkNormal { app, kind, value }, now).unwrap());
+        assert_eq!(db.baseline_items(id, DIM_COUNTRY).unwrap()[0].state, BASE_NORMAL);
+        let (app, kind, value) = entry(BaselineKind::Domain, "example.com");
+        let forget = BaselineAction::Forget { app, kind, value };
+        assert!(act(&db, &forget, now).unwrap());
+        assert!(!act(&db, &forget, now).unwrap(), "already gone");
+        assert!(act(&db, &BaselineAction::ResetApp { app: id }, now).unwrap());
+        assert!(db.baseline_items(id, DIM_COUNTRY).unwrap().is_empty(), "marked entries go too");
+        assert_eq!(db.baseline_items(id + 1, DIM_DOMAIN).unwrap().len(), 1, "other programs keep theirs");
+        assert_eq!(overview(&db, &s, now + 60).unwrap().apps[0].learning_days_left, Some(s.baseline_learn_days));
+        reset(&db).unwrap();
+        assert_eq!(app_since(&db, id), 0, "the full reset clears per-program ones");
+    }
+
+    #[test]
+    fn the_view_says_when_the_baseline_is_off() {
+        let now = clock::now_unix();
+        let db = one_program(20, now);
+        let off = Settings::default();
+        assert!(!off.baseline);
+        let o = overview(&db, &off, now).unwrap();
+        assert_eq!((o.power, o.apps[0].learning_days_left), (BaselinePower::Never, None));
+        // Switched off two days into learning, five days ago: the learning days left don't run down meanwhile.
+        switch_on(&db, now - 7 * DAY).unwrap();
+        switch_off(&db, now - 5 * DAY).unwrap();
+        let o = overview(&db, &off, now).unwrap();
+        assert_eq!(o.power, BaselinePower::Off { forgets_in_days: 25 });
+        assert_eq!(o.apps[0].learning_days_left, Some(off.baseline_learn_days - 2));
     }
 
     #[test]

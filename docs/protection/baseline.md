@@ -38,6 +38,27 @@ Switching the baseline off **keeps what it has learned**.
 
 ![The behaviour baseline settings, with the Reset button](../screenshots/settings-baseline.png)
 
+## Seeing each program's baseline
+
+**Alerts > Baseline** lists every program the baseline knows: whether it is still learning (and for how long) or active, what it usually moves in a day, today against the level that raises an alert, and how many entries are flagged. Search it, or sort by **Flagged**, **Name** or **Today**.
+
+![The Baseline view](../screenshots/baseline.png)
+
+Pick a program to see:
+
+- its **daily volume**, with the level above which a day counts as a spike,
+- its **active hours**, with the hours where activity raises an alert outlined,
+- the **countries**, **domains** and **networks** it uses, each marked *usual*, *flagged* or *marked normal*, with when it was first and last seen,
+- the **times and days** that raised an alert.
+
+| Action | What it does |
+|---|---|
+| **Mark as normal** | A flagged entry becomes usual and stays that way |
+| **Forget** | Removes the entry, so the next time it is seen it counts as new |
+| **Reset this program** | Forgets everything about that program and starts its learning period again |
+
+You can also open it from a program's **More** menu in the Firewall tab, and from a behaviour alert's **View baseline** link. Programs you have hidden or added to Incognito are left out. While the baseline is switched off, the view shows what is kept and for how long.
+
 ## The alerts
 
 | Alert | Raised when |

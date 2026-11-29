@@ -1,6 +1,7 @@
 //! One file per tab; each adds `impl RustWarden` methods that draw it.
 
 pub mod alert_rules;
+pub(crate) mod baseline;
 pub(crate) mod connections;
 pub(crate) mod dialogs;
 mod dns;

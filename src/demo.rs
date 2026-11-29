@@ -13,6 +13,7 @@ use std::time::Instant;
 static DRIVER_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct DemoState {
+    baseline: Vec<BaselineDetail>,
     apps: Vec<FirewallApp>,
     firewall_on: bool,
     mode: FirewallMode,
@@ -79,11 +80,92 @@ pub struct MockBackend {
     state: Mutex<DemoState>,
 }
 
+/// The list row of a sample program, with its flagged count as its entries are now.
+fn demo_summary(d: &BaselineDetail) -> BaselineApp {
+    BaselineApp { flagged: d.entries.iter().filter(|e| e.mark == BaselineMark::Flagged).count(), ..d.app.clone() }
+}
+
+/// Sample baselines: a browser, an editor, a program with flagged entries and one still learning.
+fn demo_baseline() -> Vec<BaselineDetail> {
+    const MB: f64 = 1024.0 * 1024.0;
+    let now = crate::clock::now_unix();
+    let entry = |kind, value: &str, label: &str, country: Option<Country>, days_ago: i64, mark| BaselineEntry {
+        kind,
+        value: value.into(),
+        label: label.into(),
+        country,
+        first_seen: now - (days_ago + 9) * 86_400,
+        last_seen: now - days_ago * 86_400,
+        mark,
+    };
+    let usual = BaselineMark::Usual;
+    let program = |id: i64, name: &str, icon, usual_day: f64, learning: Option<u32>, hours: std::ops::Range<usize>, entries: Vec<BaselineEntry>| {
+        let mut daily: Vec<f64> = (0..14).map(|i| usual_day * (0.7 + ((i * 7 + id) % 9) as f64 * 0.075)).collect();
+        // The sample spike belongs to the program that has flagged entries.
+        daily.push(if id == 1 { 1843.0 * MB } else { usual_day * 0.6 });
+        let mut active_days = [0u32; 24];
+        for h in hours {
+            active_days[h] = 6 + ((h as i64 * 5 + id) % 9) as u32;
+        }
+        let app = BaselineApp {
+            id,
+            key: name.to_lowercase(),
+            name: name.into(),
+            path: String::new(),
+            icon,
+            learning_days_left: learning,
+            enough_history: true,
+            usual_day,
+            today: daily[14],
+            limit: (usual_day * 2.5).max(50.0 * MB),
+            flagged: 0,
+        };
+        BaselineDetail { app, daily, active_days, days_seen: 14, entries }
+    };
+    vec![
+        program(
+            1,
+            "demo.exe",
+            AppIcon::Generic,
+            120.0 * MB,
+            None,
+            8..23,
+            vec![
+                entry(BaselineKind::Country, "DE", "Germany", Some(Country::Germany), 0, BaselineMark::Flagged),
+                entry(BaselineKind::Hour, "3", "Active at 03:00", None, 0, BaselineMark::Flagged),
+                entry(BaselineKind::Country, "US", "United States", Some(Country::UnitedStates), 0, usual),
+                entry(BaselineKind::Country, "NL", "Netherlands", Some(Country::Netherlands), 1, BaselineMark::Normal),
+                entry(BaselineKind::Domain, "demo-service.example", "demo-service.example", None, 0, usual),
+                entry(BaselineKind::Network, "AS64500", "AS64500 \u{b7} Example Hosting", None, 0, usual),
+            ],
+        ),
+        program(
+            2,
+            "chrome.exe",
+            AppIcon::Chrome,
+            900.0 * MB,
+            None,
+            7..24,
+            vec![
+                entry(BaselineKind::Country, "US", "United States", Some(Country::UnitedStates), 0, usual),
+                entry(BaselineKind::Country, "GB", "United Kingdom", Some(Country::UnitedKingdom), 0, usual),
+                entry(BaselineKind::Country, "IE", "Ireland", Some(Country::Ireland), 2, usual),
+                entry(BaselineKind::Domain, "google.com", "google.com", None, 0, usual),
+                entry(BaselineKind::Domain, "github.com", "github.com", None, 0, usual),
+                entry(BaselineKind::Domain, "wikipedia.org", "wikipedia.org", None, 3, usual),
+            ],
+        ),
+        program(3, "Code.exe", AppIcon::VsCode, 60.0 * MB, None, 9..19, vec![entry(BaselineKind::Country, "US", "United States", Some(Country::UnitedStates), 0, usual)]),
+        program(4, "rustdesk.exe", AppIcon::RemoteDesktop, 15.0 * MB, Some(3), 18..22, vec![entry(BaselineKind::Country, "SE", "Sweden", Some(Country::Sweden), 1, usual)]),
+    ]
+}
+
 impl MockBackend {
     pub fn new() -> Self {
         Self {
             started: Instant::now(),
             state: Mutex::new(DemoState {
+                baseline: demo_baseline(),
                 apps: demo_apps(),
                 firewall_on: true,
                 mode: FirewallMode::ClickToBlock,
@@ -1250,9 +1332,43 @@ Whitelisted: no"
         Ok(())
     }
 
+    fn baseline_overview(&self) -> Result<BaselineOverview, String> {
+        Ok(BaselineOverview { power: BaselinePower::On, apps: self.state().baseline.iter().map(demo_summary).collect() })
+    }
+
+    fn baseline_detail(&self, app: i64) -> Result<Option<BaselineDetail>, String> {
+        Ok(self.state().baseline.iter().find(|d| d.app.id == app).map(|d| BaselineDetail { app: demo_summary(d), ..d.clone() }))
+    }
+
+    fn baseline_act(&self, action: &BaselineAction) -> Result<(), String> {
+        let gone = || "That entry is no longer in the baseline.".to_owned();
+        let mut st = self.state();
+        let id = match action {
+            BaselineAction::MarkNormal { app, .. } | BaselineAction::Forget { app, .. } | BaselineAction::ResetApp { app } => *app,
+        };
+        let d = st.baseline.iter_mut().find(|d| d.app.id == id).ok_or_else(gone)?;
+        match action {
+            BaselineAction::MarkNormal { kind, value, .. } => d.entries.iter_mut().find(|e| e.kind == *kind && e.value == *value).ok_or_else(gone)?.mark = BaselineMark::Normal,
+            BaselineAction::Forget { kind, value, .. } => {
+                let at = d.entries.iter().position(|e| e.kind == *kind && e.value == *value).ok_or_else(gone)?;
+                d.entries.remove(at);
+            }
+            BaselineAction::ResetApp { .. } => {
+                d.entries.clear();
+                d.app.learning_days_left = Some(7);
+            }
+        }
+        Ok(())
+    }
+
     fn reset_baseline(&self) -> Result<(), String> {
-        // Nothing is stored in Demo mode; the sample behaviour alerts lose "Mark as normal", as Live alerts do once forgotten.
-        self.state().alerts.iter_mut().filter(|a| a.kind.starts_with("Behaviour")).for_each(|a| a.anomaly = false);
+        let mut st = self.state();
+        for d in &mut st.baseline {
+            d.entries.clear();
+            d.app.learning_days_left = Some(7);
+        }
+        // The sample behaviour alerts lose "Mark as normal", as Live alerts do once forgotten.
+        st.alerts.iter_mut().filter(|a| crate::live::alerts::from_baseline(&a.kind)).for_each(|a| a.anomaly = false);
         Ok(())
     }
 

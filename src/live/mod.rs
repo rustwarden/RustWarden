@@ -1143,6 +1143,24 @@ impl Backend for LiveBackend {
         }
     }
 
+    fn baseline_overview(&self) -> Result<BaselineOverview, String> {
+        self.shared.open_db().and_then(|db| baseline::overview(&db, &self.shared.settings(), crate::clock::now_unix())).map_err(|e| e.to_string())
+    }
+
+    fn baseline_detail(&self, app: i64) -> Result<Option<BaselineDetail>, String> {
+        let names = self.asn.as_names();
+        self.shared.open_db().and_then(|db| baseline::detail(&db, &self.shared.settings(), app, crate::clock::now_unix(), &names)).map_err(|e| e.to_string())
+    }
+
+    fn baseline_act(&self, action: &BaselineAction) -> Result<(), String> {
+        let _busy = lock(&self.shared.baseline_busy);
+        match self.shared.open_db().and_then(|db| baseline::act(&db, action, crate::clock::now_unix())) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("That entry is no longer in the baseline.".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     fn reset_baseline(&self) -> Result<(), String> {
         let _busy = lock(&self.shared.baseline_busy);
         self.shared.open_db().and_then(|db| baseline::reset(&db)).map_err(|e| e.to_string())

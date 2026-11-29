@@ -570,6 +570,7 @@ impl RustWarden {
         let screen = ctx.content_rect();
         let pos = pos2(pos.x.min(screen.right() - width - 12.0).max(screen.left() + 8.0), pos.y.min(screen.bottom() - 300.0).max(screen.top() + 8.0));
         let (mut do_scan, mut do_upload, mut hide, mut incognito, mut block_now) = (false, false, false, false, false);
+        let mut view_baseline = false;
         let mut verdicts: Option<(Verdict, Verdict)> = None;
         let mut popup_delay: Option<u64> = None;
         let mut show_alerts = self.protect.show_alerts;
@@ -748,6 +749,10 @@ impl RustWarden {
                         });
                         let more = ui.add(egui::Button::new(egui::RichText::new("••• More").font(theme::font(13.5))).min_size(vec2(90.0, 32.0)));
                         egui::Popup::menu(&more).width(200.0).show(|ui| {
+                            if widgets::check_item(ui, false, "View baseline").clicked() {
+                                view_baseline = true;
+                                ui.close();
+                            }
                             if widgets::check_item(ui, false, "Hide App").clicked() {
                                 hide = true;
                                 ui.close();
@@ -785,7 +790,10 @@ impl RustWarden {
                 self.set_verdict(&key, d, Verdict::Blocked);
             }
         }
-        if hide {
+        if view_baseline {
+            self.protect.selected = None;
+            self.open_baseline(&key);
+        } else if hide {
             self.settings.hidden_apps.push(key.clone());
             self.protect.selected = None;
             self.commit_settings(&format!("Hid {} (unhide it in Settings > Hidden Apps)", app.name));

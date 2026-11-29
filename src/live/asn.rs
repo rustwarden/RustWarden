@@ -53,6 +53,12 @@ impl Resolver {
         String::new()
     }
 
+    /// Network names by AS number ("AS15169" -> "Google LLC") from the answers already held; nothing is looked up.
+    pub fn as_names(&self) -> HashMap<String, String> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.values().filter_map(|v| v.split_once(" \u{b7} ")).map(|(n, name)| (n.to_owned(), name.to_owned())).collect()
+    }
+
     pub fn clear(&self) {
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }

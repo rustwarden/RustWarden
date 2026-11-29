@@ -21,6 +21,7 @@ pub enum Tab {
     DestRules,
     Bandwidth,
     AlertRules,
+    Baseline,
     /// A tab of a running `.wasm` plugin: its position in `wasm::manager::tabs()`.
     Plugin(usize),
 }
@@ -39,13 +40,14 @@ impl Tab {
             Tab::DestRules => "dest_rules",
             Tab::Bandwidth => "bandwidth",
             Tab::AlertRules => "alert_rules",
+            Tab::Baseline => "baseline",
             // Not reopened at the next start: the plugin may not be running then.
             Tab::Plugin(_) => "plugin",
         }
     }
 
     /// Every tab, including the sub-tabs.
-    const EVERY: [Tab; 10] = [Tab::Traffic, Tab::Protect, Tab::Log, Tab::Scanner, Tab::Hardware, Tab::Dns, Tab::Connections, Tab::DestRules, Tab::Bandwidth, Tab::AlertRules];
+    const EVERY: [Tab; 11] = [Tab::Traffic, Tab::Protect, Tab::Log, Tab::Scanner, Tab::Hardware, Tab::Dns, Tab::Connections, Tab::DestRules, Tab::Bandwidth, Tab::AlertRules, Tab::Baseline];
 
     pub fn from_key(key: &str) -> Option<Tab> {
         Self::EVERY.into_iter().find(|t| t.key() == key)
@@ -66,6 +68,7 @@ impl Tab {
             Tab::DestRules => ("Destination", "Rules"),
             Tab::Bandwidth => ("Bandwidth", "Limits"),
             Tab::AlertRules => ("Alert", "Rules"),
+            Tab::Baseline => ("Behaviour", "Baseline"),
             Tab::Plugin(_) => ("Plugin", ""),
         }
     }
@@ -74,7 +77,7 @@ impl Tab {
         match self {
             Tab::Traffic => Icon::Traffic,
             Tab::Protect | Tab::Connections | Tab::DestRules | Tab::Bandwidth => Icon::Shield,
-            Tab::Log | Tab::AlertRules => Icon::Alerts,
+            Tab::Log | Tab::AlertRules | Tab::Baseline => Icon::Alerts,
             Tab::Scanner => Icon::Scanner,
             Tab::Hardware => Icon::Chip,
             Tab::Dns | Tab::Plugin(_) => Icon::Wave,
@@ -353,6 +356,10 @@ pub enum ConfirmAction {
     ClearHistory,
     /// Forget everything the behaviour baseline learned.
     ResetBaseline,
+    /// The same for one program (`BaselineApp::id`).
+    ResetProgramBaseline {
+        app: i64,
+    },
     /// Delete everything RustWarden downloaded and switch off the features that used it.
     CleanUp,
     /// Send this one program's file (by app key) to VirusTotal.
@@ -499,6 +506,7 @@ pub struct RustWarden {
     /// Backend answers the Hardware tab and Settings would otherwise fetch every frame.
     pub(crate) hw_apps: crate::util::AsyncMemo<i64, Vec<String>>,
     pub(crate) hw_series: HwSeries,
+    pub baseline: crate::ui::baseline::BaselineUi,
     pub(crate) threat_lists: crate::util::Memo<(), ThreatLists>,
     /// Which Windows-component groups have rules / are paused, for the Settings buttons.
     pub(crate) extras_state: crate::util::Memo<(), Vec<(bool, bool)>>,
@@ -769,6 +777,7 @@ impl RustWarden {
             ip_info: None,
             hw_apps: crate::util::AsyncMemo::new(cc.egui_ctx.clone()),
             hw_series: crate::util::AsyncMemo::new(cc.egui_ctx.clone()),
+            baseline: crate::ui::baseline::BaselineUi::new(cc.egui_ctx.clone()),
             dns_bg: crate::util::Bg::new(cc.egui_ctx.clone()),
             conns_bg: crate::util::Bg::new(cc.egui_ctx.clone()),
             vt_cache: Default::default(),
@@ -1037,6 +1046,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
         self.threats.clear();
         self.popups.clear();
         self.popup_info = None;
+        self.baseline = crate::ui::baseline::BaselineUi::new(ctx.clone());
         let t = &mut self.traffic;
         (t.detail, t.sel, t.sel_popup, t.alert_popup) = (None, None, None, None);
         t.detail_back.clear();
@@ -1167,7 +1177,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
 
     /// The Alerts tab's sub-tabs: the log and the rules that shape what reaches you.
     fn alert_tabs(&mut self, ui: &mut Ui) {
-        self.sub_tab_strip(ui, vec![(Tab::Log, "Alerts"), (Tab::AlertRules, "Rules")]);
+        self.sub_tab_strip(ui, vec![(Tab::Log, "Alerts"), (Tab::AlertRules, "Rules"), (Tab::Baseline, "Baseline")]);
     }
 
     /// The Firewall tab's sub-tabs: the firewall rules and the live connections table.
@@ -1203,6 +1213,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                 Tab::Bandwidth => Icon::Traffic,
                 Tab::Log => Icon::Alerts,
                 Tab::AlertRules => Icon::Sliders,
+                Tab::Baseline => Icon::Wave,
                 Tab::Scanner => Icon::Scanner,
                 _ => Icon::Search,
             };
@@ -1436,7 +1447,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
             let active = self.tab == tab
                 || (tab == Tab::Scanner && matches!(self.tab, Tab::Dns | Tab::Plugin(_)))
                 || (tab == Tab::Protect && matches!(self.tab, Tab::Connections | Tab::DestRules | Tab::Bandwidth))
-                || (tab == Tab::Log && self.tab == Tab::AlertRules);
+                || (tab == Tab::Log && matches!(self.tab, Tab::AlertRules | Tab::Baseline));
             if resp.clicked() && !active {
                 self.tab = tab;
             }
@@ -1594,6 +1605,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
             }
             ConfirmAction::ClearHistory => self.run_bg(|b| b.clear_history().map(|()| "Traffic history cleared".into())),
             ConfirmAction::ResetBaseline => self.run_bg(|b| b.reset_baseline().map(|()| "Behaviour baseline reset".into())),
+            ConfirmAction::ResetProgramBaseline { app } => self.run_bg(move |b| b.baseline_act(&crate::data::BaselineAction::ResetApp { app }).map(|()| "This program's baseline was reset".into())),
             ConfirmAction::InstallDriver => self.run_bg(|b| b.install_driver().map(|()| "Driver installed".into())),
             ConfirmAction::RemoveDriver => self.run_bg(|b| b.remove_driver().map(|()| "Driver removed".into())),
             ConfirmAction::Service { install } => {
@@ -1798,6 +1810,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
             }
         }
         // A clear-history or rules change can touch every view, not only Protect.
+        self.baseline.generation += 1;
         self.reload_protect();
         self.reload_all();
     }
@@ -1970,7 +1983,7 @@ impl eframe::App for RustWarden {
         if matches!(self.tab, Tab::Scanner | Tab::Dns | Tab::Plugin(_)) {
             Panel::top("network_tabs").exact_size(snap(&ctx, 42.0)).frame(Frame::NONE.fill(theme::surface())).show(ui, |ui| self.network_tabs(ui));
         }
-        if matches!(self.tab, Tab::Log | Tab::AlertRules) {
+        if matches!(self.tab, Tab::Log | Tab::AlertRules | Tab::Baseline) {
             Panel::top("alert_tabs").exact_size(snap(&ctx, 42.0)).frame(Frame::NONE.fill(theme::surface())).show(ui, |ui| self.alert_tabs(ui));
         }
         if matches!(self.tab, Tab::Protect | Tab::Connections | Tab::DestRules | Tab::Bandwidth) {
@@ -1979,7 +1992,9 @@ impl eframe::App for RustWarden {
 
         let bg = match self.tab {
             Tab::Traffic if self.traffic.view == 0 => theme::teal_bg(),
-            Tab::Log | Tab::AlertRules | Tab::Protect | Tab::Scanner | Tab::Dns | Tab::Connections | Tab::DestRules | Tab::Bandwidth | Tab::Hardware | Tab::Plugin(_) => theme::panel_bg(),
+            Tab::Log | Tab::AlertRules | Tab::Baseline | Tab::Protect | Tab::Scanner | Tab::Dns | Tab::Connections | Tab::DestRules | Tab::Bandwidth | Tab::Hardware | Tab::Plugin(_) => {
+                theme::panel_bg()
+            }
             // Connections falls through to the surface colour, like the DNS log.
             _ => theme::surface(),
         };
@@ -1994,6 +2009,7 @@ impl eframe::App for RustWarden {
             Tab::DestRules => self.dest_rules_tab(ui),
             Tab::Bandwidth => self.bandwidth_tab(ui),
             Tab::AlertRules => self.alert_rules_tab(ui),
+            Tab::Baseline => self.baseline_tab(ui),
             Tab::Plugin(i) => {
                 if let Some(t) = crate::plugins::wasm::manager::tabs().into_iter().nth(i) {
                     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {

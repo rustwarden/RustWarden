@@ -439,6 +439,37 @@ impl Db {
         Ok(())
     }
 
+    /// Every behaviour item, with the program it belongs to.
+    pub fn behaviour_items(&self) -> rusqlite::Result<Vec<(i64, BaselineItem)>> {
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT app_id, dim, val, first_seen, last_seen, state, alerted, alert_id FROM baseline_item WHERE dim IN {BEHAVIOUR_DIMS}"))?;
+        stmt.query_map([], |r| {
+            Ok((r.get(0)?, BaselineItem { dim: r.get(1)?, val: r.get(2)?, first_seen: r.get(3)?, last_seen: r.get(4)?, state: r.get::<_, i64>(5)? as u8, alerted: r.get(6)?, alert_id: r.get(7)? }))
+        })?
+        .collect()
+    }
+
+    /// Deletes one item; false when it was already gone.
+    pub fn delete_baseline_item(&self, app_id: i64, dim: &str, val: &str) -> rusqlite::Result<bool> {
+        Ok(self.conn.execute("DELETE FROM baseline_item WHERE app_id = ?1 AND dim = ?2 AND val = ?3", params![app_id, dim, val])? > 0)
+    }
+
+    /// Marks one item as normal; false when it is gone.
+    pub fn mark_item_normal(&self, app_id: i64, dim: &str, val: &str, now: i64) -> rusqlite::Result<bool> {
+        Ok(self.conn.execute("UPDATE baseline_item SET state = ?4, last_seen = ?5 WHERE app_id = ?1 AND dim = ?2 AND val = ?3", params![app_id, dim, val, BASE_NORMAL, now])? > 0)
+    }
+
+    /// Deletes everything the behaviour baseline holds about one program.
+    pub fn forget_app_baseline(&self, app_id: i64) -> rusqlite::Result<()> {
+        self.conn.execute(&format!("DELETE FROM baseline_item WHERE app_id = ?1 AND dim IN {BEHAVIOUR_DIMS}"), params![app_id])?;
+        Ok(())
+    }
+
+    /// Deletes the stored values whose key starts with `prefix`.
+    pub fn kv_delete_prefix(&self, prefix: &str) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM kv WHERE substr(k, 1, length(?1)) = ?1", params![prefix])?;
+        Ok(())
+    }
+
     /// Moves the behaviour items' last-seen time forward by `secs` (no later than `now`), so a pause doesn't count toward forgetting them.
     pub fn shift_baseline(&self, secs: i64, now: i64) -> rusqlite::Result<()> {
         self.conn.execute(&format!("UPDATE baseline_item SET last_seen = MIN(last_seen + ?1, ?2) WHERE dim IN {BEHAVIOUR_DIMS}"), params![secs, now])?;
