@@ -5,6 +5,7 @@ use super::bucket::Scale;
 use crate::data::{AlertCheck, DnsEntry, Scope, TrafficDir, TrafficFilter};
 use crate::export::{AlertRow, TrafficRow};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::collections::HashMap;
 use std::path::Path;
 
 pub struct Db {
@@ -370,10 +371,16 @@ impl Db {
 
     // ---- behaviour baseline ----
 
-    /// Bytes a program moved to internet addresses, per 10-minute bucket in `[t0, t1)`.
-    pub fn wan_buckets(&self, app_id: i64, t0: i64, t1: i64) -> rusqlite::Result<Vec<(i64, f64)>> {
-        let mut stmt = self.conn.prepare_cached("SELECT ts, SUM(down + up) FROM traffic WHERE scale = ?1 AND app_id = ?2 AND kind = ?3 AND ts >= ?4 AND ts < ?5 GROUP BY ts")?;
-        stmt.query_map(params![Scale::S600.secs(), app_id, KIND_WAN, t0, t1], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+    /// Bytes each program moved to internet addresses, per 10-minute bucket in `[t0, t1)`: `app_id -> (ts, bytes)`.
+    /// One query for every program: the key starts with (scale, ts), so a query per program re-reads the whole window each time.
+    pub fn wan_buckets(&self, t0: i64, t1: i64) -> rusqlite::Result<HashMap<i64, Vec<(i64, f64)>>> {
+        let mut stmt = self.conn.prepare_cached("SELECT app_id, ts, SUM(down + up) FROM traffic WHERE scale = ?1 AND kind = ?2 AND ts >= ?3 AND ts < ?4 GROUP BY app_id, ts")?;
+        let mut rows = stmt.query(params![Scale::S600.secs(), KIND_WAN, t0, t1])?;
+        let mut out: HashMap<i64, Vec<(i64, f64)>> = HashMap::new();
+        while let Some(r) = rows.next()? {
+            out.entry(r.get(0)?).or_default().push((r.get(1)?, r.get(2)?));
+        }
+        Ok(out)
     }
 
     /// Internet addresses each program has talked to from bucket `from` on, with the first bucket each showed up in.

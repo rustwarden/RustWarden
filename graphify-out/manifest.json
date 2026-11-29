@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "src/live/baseline.rs": {
-    "mtime": 1794396710.450076,
-    "seen": 1794397018.4305127,
-    "ast_hash": "81dd06a0e818fea972eea07a45351e9a",
+    "mtime": 1795948604.121809,
+    "seen": 1795949217.1324272,
+    "ast_hash": "cab5b19b7da9e3015ab530ce98835715",
     "semantic_hash": ""
   },
   "src/live/bucket.rs": {
@@ -180,9 +180,9 @@
     "semantic_hash": ""
   },
   "src/live/db.rs": {
-    "mtime": 1794400963.5309494,
-    "seen": 1794401274.3954298,
-    "ast_hash": "e3288ce643426b2b65fed809fa9b73d8",
+    "mtime": 1795948622.4271615,
+    "seen": 1795949217.1329496,
+    "ast_hash": "9035aeedd1a6a6329b23f2f957895968",
     "semantic_hash": ""
   },
   "src/live/dest.rs": {
@@ -216,9 +216,9 @@
     "semantic_hash": ""
   },
   "src/live/firewall.rs": {
-    "mtime": 1794328901.9715428,
-    "seen": 1794329065.176142,
-    "ast_hash": "a00cdbdd6e70c6626653cc79bde9147a",
+    "mtime": 1794919296.5836613,
+    "seen": 1795949217.1339853,
+    "ast_hash": "bc126bac572f79d50a2f0d07ad45cc5b",
     "semantic_hash": ""
   },
   "src/live/geo.rs": {
@@ -492,9 +492,9 @@
     "semantic_hash": ""
   },
   "src/sys/firewall.rs": {
-    "mtime": 1794913354.5763087,
-    "seen": 1794913879.446534,
-    "ast_hash": "8d085dd829adc88823733d51e1cb77e8",
+    "mtime": 1794919355.5982654,
+    "seen": 1795949217.1425047,
+    "ast_hash": "544dc979bb90c3877e05d950ee5bff23",
     "semantic_hash": ""
   },
   "src/sys/ifstats.rs": {
@@ -750,9 +750,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1794917396.2584312,
-    "seen": 1794917526.7879946,
-    "ast_hash": "5dcb12a7f6d20eab801359e46191e658",
+    "mtime": 1795948864.9467192,
+    "seen": 1795949217.1516032,
+    "ast_hash": "3913a4e21028f904b4f3dbf43bc02cca",
     "semantic_hash": ""
   },
   "assets/flags/ad.png": {
@@ -3039,6 +3039,18 @@
     "mtime": 1794401132.7429183,
     "seen": 1794401274.4195228,
     "ast_hash": "5c541ce59e938d68c0e92bc82e9370fb",
+    "semantic_hash": ""
+  },
+  ".github/notes/v1.27.5.md": {
+    "mtime": 1794917615.5527525,
+    "seen": 1795949217.1505134,
+    "ast_hash": "a460066ff36d072743808f8098dcc877",
+    "semantic_hash": ""
+  },
+  ".github/notes/v1.27.6.md": {
+    "mtime": 1794919441.6253586,
+    "seen": 1795949217.1505167,
+    "ast_hash": "9deffeca1ddfffbb234bbc9c7cc184ba",
     "semantic_hash": ""
   }
 }

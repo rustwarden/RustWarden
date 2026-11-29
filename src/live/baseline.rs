@@ -192,9 +192,12 @@ impl Worker {
             self.learn_networks(now, s, &apps);
         }
         let _ = self.db.prune_baseline(now, s.baseline_days);
+        // The volume check looks one day further back than the hour check, so this window covers both.
+        let Ok(history) = self.db.wan_buckets(now - (i64::from(s.baseline_days) + 1) * DAY, now + 1) else { return };
         for app in apps.iter().filter(|a| now - a.first_seen >= STATS_MIN_DAYS * DAY) {
-            self.check_volume(app, now, s);
-            self.check_hours(app, now, s);
+            let Some(buckets) = history.get(&app.id) else { continue };
+            self.check_volume(app, buckets, now, s);
+            self.check_hours(app, buckets, now, s);
         }
     }
 
@@ -295,13 +298,10 @@ impl Worker {
     }
 
     /// Raises a volume spike once a day: today's bytes so far against the median and spread of the last `baseline_days` full days.
-    fn check_volume(&mut self, app: &AppRecord, now: i64, s: &Settings) {
+    fn check_volume(&mut self, app: &AppRecord, buckets: &[(i64, f64)], now: i64, s: &Settings) {
         let (today, _) = local_day_hour(now);
-        let Ok(buckets) = self.db.wan_buckets(app.id, now - (i64::from(s.baseline_days) + 1) * DAY, now + 1) else {
-            return;
-        };
         let mut days: BTreeMap<i64, f64> = BTreeMap::new();
-        for (ts, bytes) in buckets {
+        for &(ts, bytes) in buckets {
             *days.entry(local_day_hour(ts).0).or_default() += bytes;
         }
         let history: Vec<f64> = (today - i64::from(s.baseline_days)..today).map(|d| days.get(&d).copied().unwrap_or(0.0)).collect();
@@ -326,14 +326,12 @@ impl Worker {
     }
 
     /// Raises an alert when the program is busy now at an hour it has almost never been active in.
-    fn check_hours(&mut self, app: &AppRecord, now: i64, s: &Settings) {
+    fn check_hours(&mut self, app: &AppRecord, buckets: &[(i64, f64)], now: i64, s: &Settings) {
         let (today, hour) = local_day_hour(now);
-        let Ok(buckets) = self.db.wan_buckets(app.id, now - i64::from(s.baseline_days) * DAY, now + 1) else {
-            return;
-        };
+        let from = now - i64::from(s.baseline_days) * DAY;
         let mut current = 0.0;
         let mut active = Vec::new();
-        for (ts, bytes) in buckets.iter().filter(|(_, b)| *b > 0.0) {
+        for (ts, bytes) in buckets.iter().filter(|(ts, b)| *ts >= from && *b > 0.0) {
             let (day, h) = local_day_hour(*ts);
             if day == today {
                 if h == hour {
@@ -580,7 +578,7 @@ mod tests {
     #[test]
     fn synthetic_history_reads_back_per_hour() {
         let (db, now) = seeded(14);
-        let buckets = db.wan_buckets(1, now - 14 * DAY, now + 1).unwrap();
+        let buckets = db.wan_buckets(now - 14 * DAY, now + 1).unwrap().remove(&1).unwrap();
         let active: Vec<(i64, u32)> = buckets.iter().map(|(ts, _)| local_day_hour(*ts)).collect();
         let counts = active_days_by_hour(&active);
         // Seeded busy for 14 hours a day. A daylight-saving change inside the window shifts those hours
@@ -588,6 +586,19 @@ mod tests {
         assert!(counts.iter().filter(|&&c| c >= 13).count() >= 10, "{counts:?}");
         assert!(counts.iter().filter(|&&c| c == 0).count() >= 8, "{counts:?}");
         assert!(buckets.iter().map(|(_, b)| b).sum::<f64>() > 90.0 * MB);
+    }
+
+    #[test]
+    fn wan_buckets_are_per_program_internet_only_and_windowed() {
+        let mut db = Db::memory();
+        let row = |app_id, remote: &str, kind, down| crate::live::db::TrafficDelta { app_id, remote: remote.into(), proto: "TCP".into(), kind, down, up: 1 };
+        let wan = crate::live::db::KIND_WAN;
+        db.add_traffic(6000, &[row(1, "203.0.113.7", wan, 10), row(1, "203.0.113.8", wan, 20), row(2, "203.0.113.7", wan, 5), row(1, "192.168.1.1", crate::live::db::KIND_LAN, 999)]).unwrap();
+        db.add_traffic(600, &[row(1, "203.0.113.7", wan, 7)]).unwrap();
+        let got = db.wan_buckets(6000, 6001).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[&1], vec![(6000, 32.0)], "two addresses summed, local and older traffic left out");
+        assert_eq!(got[&2], vec![(6000, 6.0)]);
     }
 
     #[test]
