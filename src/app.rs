@@ -548,6 +548,8 @@ pub const BLOCK_AFTER_MINS: [u64; 5] = [5, 10, 20, 30, 60];
 pub const USER_GUIDE_URL: &str = "https://rustwarden.github.io/RustWarden/";
 
 const REFRESH_EVERY: Duration = Duration::from_millis(1000);
+/// While the window is hidden in the tray only the unread badge shows what is re-read, so it can wait longer.
+const HIDDEN_REFRESH_EVERY: Duration = Duration::from_secs(5);
 
 /// Demo's fixed data has its spike at the start of the range; Live data is newest at the right, so it shows everything.
 fn default_window(mode: Mode) -> (f32, f32) {
@@ -1632,8 +1634,9 @@ Start RustWarden as administrator once: it undoes Block All automatically."
         self.window_visible = visible;
         ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
         if visible {
+            // Everything shown may be a few seconds old, and the Traffic data older still.
             if was_hidden {
-                self.reload_traffic();
+                self.reload_all();
             }
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -1875,7 +1878,8 @@ impl eframe::App for RustWarden {
     /// created by forcing a frame (see `RequestPaintWhileHidden` below).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Background work lives here, not in `ui`, so the tray badge, update checks and tray clicks keep working while hidden.
-        if self.last_refresh.elapsed() >= REFRESH_EVERY {
+        let every = if self.window_visible { REFRESH_EVERY } else { HIDDEN_REFRESH_EVERY };
+        if self.last_refresh.elapsed() >= every {
             self.reload_all();
         }
         // Keep the clock ticking even when nothing else asks for a repaint.
