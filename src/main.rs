@@ -59,6 +59,10 @@ fn saved_window() -> Option<([f32; 2], [f32; 2])> {
     None
 }
 
+/// The window's application id. Wayland desktops take the dock's name and icon from the desktop entry of the same
+/// name (`assets/linux/rustwarden.desktop`), not from the window.
+const APP_ID: &str = "rustwarden";
+
 #[cfg(windows)]
 fn saved_window() -> Option<([f32; 2], [f32; 2])> {
     use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -156,6 +160,7 @@ fn main() -> eframe::Result {
     }));
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("RustWarden")
+        .with_app_id(APP_ID)
         .with_icon(egui::IconData { rgba: util::app_icon_rgba().0, width: 256, height: 256 })
         .with_inner_size([1190.0, 780.0])
         .with_min_inner_size([1160.0, 640.0])
@@ -168,4 +173,15 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, centered: saved.is_none(), ..Default::default() };
     eframe::run_native("RustWarden", options, Box::new(|cc| Ok(Box::new(app::RustWarden::new(cc)))))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_desktop_entry_matches_the_window() {
+        let entry = include_str!("../assets/linux/rustwarden.desktop");
+        for key in ["Icon", "StartupWMClass"] {
+            assert!(entry.lines().any(|l| l == format!("{key}={}", super::APP_ID)), "{key}");
+        }
+    }
 }

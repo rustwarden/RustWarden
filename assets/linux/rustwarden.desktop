@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RustWarden
+Comment=See every connection. Block what you don't trust.
+Exec=rustwarden
+Icon=rustwarden
+StartupWMClass=rustwarden
+Terminal=false
+Categories=Network;Monitor;
