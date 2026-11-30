@@ -22,8 +22,8 @@ use sctk::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge as 
 
 use sctk::compositor::{CompositorState, Region, SurfaceData, SurfaceDataExt};
 use sctk::seat::pointer::{PointerDataExt, ThemedPointer};
-use sctk::shell::xdg::window::{DecorationMode, Window, WindowConfigure};
-use sctk::shell::xdg::XdgSurface;
+use sctk::shell::xdg::window::{DecorationMode, Window, WindowConfigure, WindowDecorations};
+use sctk::shell::xdg::{XdgShell, XdgSurface};
 use sctk::shell::WaylandSurface;
 use sctk::shm::slot::SlotPool;
 use sctk::shm::Shm;
@@ -91,6 +91,10 @@ pub struct WindowState {
 
     /// Whether the surface is mapped (RustWarden patch).
     mapping: Mapping,
+
+    /// Whether the surface still has an xdg role, and whether that role has to go (the window was hidden).
+    role_alive: bool,
+    role_stale: bool,
 
     /// An occlusion change the application hasn't been told about yet.
     occlusion_change: Option<bool>,
@@ -228,6 +232,8 @@ impl WindowState {
             title: String::default(),
             app_id: None,
             mapping: Mapping::Shown,
+            role_alive: true,
+            role_stale: false,
             occlusion_change: None,
             transparent: false,
             viewport,
@@ -252,28 +258,48 @@ impl WindowState {
         self.app_id = Some(app_id);
     }
 
-    /// Hides the window by unmapping its surface, or asks the compositor to map it again.
+    /// Hides the window by unmapping its surface, or asks for it to be shown again. The event loop then updates the
+    /// surface's role in `reconcile_role`.
     pub fn set_visible(&mut self, visible: bool) {
         match (self.mapping, visible) {
             (Mapping::Shown | Mapping::AwaitingConfigure, false) => {
                 self.mapping = Mapping::Hidden;
+                self.role_stale = true;
                 self.occlusion_change = Some(true);
                 let surface = self.window.wl_surface();
                 surface.attach(None, 0, 0);
                 surface.commit();
                 self.frame_callback_reset();
             },
-            (Mapping::Hidden, true) => {
-                self.mapping = Mapping::AwaitingConfigure;
-                // Unmapping discards the toplevel's state: send it again before the initial commit.
-                if let Some(app_id) = self.app_id.clone() {
-                    self.window.set_app_id(app_id);
-                }
-                self.window.set_title(self.title.clone());
-                self.reload_min_max_hints();
-                self.window.commit();
-            },
+            (Mapping::Hidden, true) => self.mapping = Mapping::AwaitingConfigure,
             _ => (),
+        }
+    }
+
+    /// Destroys a hidden window's toplevel, so the desktop forgets it (an unmapped one lingers as an unnamed window
+    /// in docks), and makes a new one on the same surface when it is to be shown again.
+    pub fn reconcile_role(&mut self, shell: &XdgShell) {
+        if self.role_stale {
+            if self.role_alive {
+                // The role object goes before the xdg surface.
+                self.window.xdg_toplevel().destroy();
+                self.window.xdg_surface().destroy();
+                self.role_alive = false;
+            }
+            self.role_stale = false;
+        }
+        if self.mapping == Mapping::AwaitingConfigure && !self.role_alive {
+            let surface = self.window.wl_surface().clone();
+            let window = shell.create_window(surface, WindowDecorations::RequestClient, &self.queue_handle);
+            // Forgotten, not dropped: dropping the old window would destroy the surface the new one is on.
+            std::mem::forget(std::mem::replace(&mut self.window, window));
+            self.role_alive = true;
+            if let Some(app_id) = self.app_id.clone() {
+                self.window.set_app_id(app_id);
+            }
+            self.window.set_title(self.title.clone());
+            self.reload_min_max_hints();
+            self.window.commit();
         }
     }
 
@@ -318,7 +344,7 @@ impl WindowState {
         shm: &Shm,
         subcompositor: &Option<Arc<SubcompositorState>>,
     ) -> bool {
-        if self.mapping == Mapping::AwaitingConfigure {
+        if self.mapping == Mapping::AwaitingConfigure && self.role_alive && !self.role_stale {
             self.mapping = Mapping::Shown;
             self.occlusion_change = Some(false);
         }

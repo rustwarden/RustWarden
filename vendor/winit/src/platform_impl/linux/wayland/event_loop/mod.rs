@@ -474,7 +474,9 @@ impl<T: 'static> EventLoop<T> {
         // Tell the application about windows it hid or showed (RustWarden patch).
         for window_id in window_ids.iter() {
             let occluded = self.with_state(|state| {
-                state.windows.get_mut().get(window_id)?.lock().unwrap().take_occlusion_change()
+                let mut window = state.windows.get_mut().get(window_id)?.lock().unwrap();
+                window.reconcile_role(&state.xdg_shell);
+                window.take_occlusion_change()
             });
             if let Some(occluded) = occluded {
                 callback(

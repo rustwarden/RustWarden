@@ -442,7 +442,7 @@ impl Window {
             return;
         }
 
-        self.window.set_minimized();
+        self.window_state.lock().unwrap().window.set_minimized();
     }
 
     #[inline]
@@ -459,9 +459,9 @@ impl Window {
     #[inline]
     pub fn set_maximized(&self, maximized: bool) {
         if maximized {
-            self.window.set_maximized()
+            self.window_state.lock().unwrap().window.set_maximized()
         } else {
-            self.window.unset_maximized()
+            self.window_state.lock().unwrap().window.unset_maximized()
         }
     }
 
@@ -498,9 +498,9 @@ impl Window {
                     PlatformMonitorHandle::X(_) => None,
                 });
 
-                self.window.set_fullscreen(output.as_ref())
+                self.window_state.lock().unwrap().window.set_fullscreen(output.as_ref())
             },
-            None => self.window.unset_fullscreen(),
+            None => self.window_state.lock().unwrap().window.unset_fullscreen(),
         }
     }
 
