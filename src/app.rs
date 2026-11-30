@@ -1686,7 +1686,13 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                     self.show_window(ctx, !self.window_visible || minimized);
                 }
                 TrayCmd::Menu(x, y) => self.tray_menu = Some(crate::ui::TrayMenu::new(x, y)),
-                TrayCmd::Act(act) => self.tray_act = Some(act),
+                TrayCmd::Act(act) => {
+                    #[cfg(not(windows))]
+                    if let Some(tray) = &mut self.tray {
+                        tray.picked();
+                    }
+                    self.tray_act = Some(act);
+                }
             }
         }
     }
@@ -1904,6 +1910,20 @@ impl eframe::App for RustWarden {
         self.poll_verdicts();
         self.poll_update(ctx);
         self.poll_tray(ctx);
+        #[cfg(not(windows))]
+        {
+            let state = crate::tray::MenuState {
+                theme: self.settings.theme_choice(),
+                mode: self.protect.info.enabled.then_some(self.protect.info.mode),
+                modes: crate::data::FirewallMode::ALL.map(|m| self.caps.mode_enabled(m)),
+                prompt_minutes: self.settings.prompt_minutes,
+                snoozed: self.backend.alerts_snoozed(),
+                live: self.caps.live,
+            };
+            if let Some(tray) = &mut self.tray {
+                tray.set_menu(state);
+            }
+        }
         let unread = self.unread_count() > 0;
         if let Some(tray) = &mut self.tray {
             tray.set_badge(unread);

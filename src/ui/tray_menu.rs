@@ -90,6 +90,7 @@ fn monitor_at(x: f32, y: f32) -> (Rect, f32) {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum TrayAct {
     Toggle,
     /// `None` is System (follow Windows).
