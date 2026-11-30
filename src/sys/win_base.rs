@@ -17,7 +17,7 @@ pub fn tool(name: &str) -> std::process::Command {
     std::process::Command::new(tool_path(name))
 }
 
-fn tool_path(name: &str) -> String {
+pub(crate) fn tool_path(name: &str) -> String {
     let mut buf = [0u16; 260];
     let n = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buf)) } as usize;
     let system = if n > 0 && n < buf.len() { String::from_utf16_lossy(&buf[..n]) } else { r"C:\Windows\System32".to_owned() };
