@@ -99,6 +99,10 @@ Commits on the branch (newest last): platform seam; secrets+hash+tests; adapters
 
 ## Next steps (in order), with designs
 
+**Claimed (2026-11-30):** the user asked the Ubuntu VM session to do this whole list, starting at step 1. Other sessions: don't work on these
+without checking with the user, and pull before pushing. Finding 2 is wrong for Ubuntu 26.04: the kernel is built without
+`CONFIG_NF_CONNTRACK_PROCFS`, so there is no `/proc/net/nf_conntrack`; step 1 dumps the table over netlink instead.
+
 1. **Conntrack accounting in the daemon** (replaces sock_diag byte counts in the daemon path; keep sock_diag as the unprivileged fallback).
    Poll `/proc/net/nf_conntrack` every ~1 s, per-flow delta keyed by (proto, original tuple). Local end = an address of this machine (netinfo adapters);
    locally originated: up = original-direction bytes, down = reply bytes; inbound: reversed; skip flows with neither end local (Docker/NAT forwarding).
