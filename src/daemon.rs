@@ -135,6 +135,19 @@ fn serve_connection(mut stream: UnixStream, hub: &Hub, handler: &Handler, allow:
             let _ = write_line(&mut stream, &Reply { id: 0, ok: false, result: Value::Null, error: Some("unreadable request".into()) });
             continue;
         };
+        if req.method == "capture" {
+            let address = |key: &str| serde_json::from_value::<std::net::SocketAddr>(req.params[key].clone()).ok();
+            let reply = |s: &mut UnixStream, r: Result<(), String>| {
+                let error = r.err();
+                let _ = write_line(s, &Reply { id: req.id, ok: error.is_none(), result: Value::Null, error });
+            };
+            // From here the connection only carries packets, until the window closes it.
+            match (address("local"), address("remote")) {
+                (Some(local), Some(remote)) => crate::sys::capture::serve(&mut stream, local, remote, reply),
+                _ => reply(&mut stream, Err("'local' and 'remote' are needed".into())),
+            }
+            return;
+        }
         if req.method == "subscribe" {
             let _ = write_line(&mut stream, &Reply { id: req.id, ok: true, result: json!({ "protocol": PROTOCOL }), error: None });
             let rx = hub.subscribe();
@@ -333,7 +346,7 @@ fn watch_names(log: Log, hub: &Hub) -> Result<(), String> {
 /// Starts reading host names. Without it traffic is still counted, so a failure is only reported.
 fn start_names(hub: Arc<Hub>) {
     // After the byte accounting is on, which one of the rules depends on.
-    let ready = Log::bind().and_then(|log| conntrack::nft(&names::nft_script(conntrack::TABLE)).map(|()| log));
+    let ready = Log::bind(names::GROUP).and_then(|log| conntrack::nft(&names::nft_script(conntrack::TABLE)).map(|()| log));
     match ready {
         Ok(log) => {
             let _ = std::thread::Builder::new().name("names".into()).spawn(move || {

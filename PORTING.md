@@ -27,9 +27,9 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
 ### Left to do
 1. *Fixed:* a stopped window (log out, `systemctl stop`) now ends Prompt and Block All. A crashed one still leaves blocking on until
    its next start, as on Windows.
-2. Remaining parity: packet capture (pcap); what Windows does in the driver's packet loop (rogue DHCP, TLS fingerprint mismatch and
+2. Remaining parity (packet capture is done and checked live; its menu entry not by eye): what Windows does in the driver's packet loop (rogue DHCP, TLS fingerprint mismatch and
    port scan alerts; DNS enforcement); a services view (systemd); UPnP; event log (journald); thinkbroadband sign-in (WebKitGTK, or
-   hide the plugin); hide the capture menu entry and any other control that still can't work; Windows wording in alerts
+   hide the plugin); hide any control that still can't work; Windows wording in alerts
    ("Remote Desktop session", "Task Scheduler").
 3. Smaller gaps: refused connections time out rather than fail at once; limits drop rather than delay; Connections lists TCP only;
    popups show in the dock while open; no Linux update notice; the first run after the change monitors arrived raises one alert per

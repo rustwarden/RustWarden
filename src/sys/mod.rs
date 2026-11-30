@@ -36,6 +36,10 @@ pub mod autostart;
 #[cfg(not(windows))]
 #[path = "linux/autostart.rs"]
 pub mod autostart;
+/// Linux only: the daemon's packet capture.
+#[cfg(not(windows))]
+#[path = "linux/capture.rs"]
+pub mod capture;
 #[cfg(windows)]
 pub mod conns;
 #[cfg(not(windows))]

@@ -52,6 +52,7 @@ impl<W: Write> Writer<W> {
 }
 
 /// The driver filter that matches both directions of one TCP connection.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn tcp_filter(local: SocketAddr, remote: SocketAddr) -> String {
     let (family, a, b) = match (local, remote) {
         (SocketAddr::V4(_), SocketAddr::V4(_)) => ("ip", "ip.SrcAddr", "ip.DstAddr"),

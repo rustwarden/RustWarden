@@ -99,8 +99,8 @@ pub struct Log {
 }
 
 impl Log {
-    /// Takes the log group. Root only.
-    pub fn bind() -> Result<Log, String> {
+    /// Takes the log group `group`. Root only.
+    pub fn bind(group: u16) -> Result<Log, String> {
         let failed = |what: &str, e: std::io::Error| format!("can't read host names: {what} ({e})");
         // SAFETY: a plain socket call; the descriptor is owned from here on.
         let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, NETLINK_NETFILTER) };
@@ -113,7 +113,7 @@ impl Log {
         let bind = [1u8];
         let mode = [&0xffffu32.to_be_bytes()[..], &[2, 0]].concat();
         for attributes in [[(NFULA_CFG_CMD, &bind[..])], [(NFULA_CFG_MODE, &mode[..])]] {
-            let m = message(CONFIG, NLM_F_REQUEST | NLM_F_ACK, GROUP, &attributes);
+            let m = message(CONFIG, NLM_F_REQUEST | NLM_F_ACK, group, &attributes);
             // SAFETY: the buffer is valid for its length.
             if unsafe { libc::send(log.fd.as_raw_fd(), m.as_ptr().cast(), m.len(), 0) } < 0 {
                 return Err(failed("setup", std::io::Error::last_os_error()));
@@ -136,16 +136,35 @@ impl Log {
     }
 
     /// Hands each logged packet to `take` until the socket fails.
-    pub fn run(mut self, mut take: impl FnMut(&[u8])) -> Result<(), String> {
+    pub fn run(self, mut take: impl FnMut(&[u8])) -> Result<(), String> {
+        self.run_while(|packet| {
+            if let Some(packet) = packet {
+                take(packet);
+            }
+            true
+        })
+    }
+
+    /// Hands each logged packet to `step`, and `None` at least once a second, until it says to stop or the socket fails.
+    pub fn run_while(mut self, mut step: impl FnMut(Option<&[u8]>) -> bool) -> Result<(), String> {
+        let second = libc::timeval { tv_sec: 1, tv_usec: 0 };
+        // SAFETY: the option value is a timeval, passed with its size.
+        unsafe { libc::setsockopt(self.fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVTIMEO, (&raw const second).cast(), size_of::<libc::timeval>() as u32) };
         loop {
+            if !step(None) {
+                return Ok(());
+            }
             let n = match self.receive() {
                 Ok(n) => n,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
                 // A burst overran the socket: those names are missed.
                 Err(e) if matches!(e.raw_os_error(), Some(libc::ENOBUFS | libc::EINTR)) => continue,
                 Err(e) => return Err(format!("stopped reading host names ({e})")),
             };
             for packet in packets(&self.buf[..n]) {
-                take(packet);
+                if !step(Some(packet)) {
+                    return Ok(());
+                }
             }
         }
     }
