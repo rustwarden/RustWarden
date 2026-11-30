@@ -19,6 +19,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const SOCKET_DIR: &str = "/run/rustwarden";
 pub const SOCKET: &str = "/run/rustwarden/rustwarden.sock";
@@ -166,9 +167,6 @@ pub fn handle(method: &str, _params: &Value) -> Result<Value, String> {
     }
 }
 
-/// Requests that change the rules, after which the connection hook may need switching on or off.
-const FIREWALL_CHANGES: &[&str] = &["fw.add", "fw.remove", "fw.enable", "fw.restore", "fw.adopt", "fw.set_default"];
-
 /// The rules, shared by the requests that edit them and the thread that applies them to new connections.
 #[derive(Clone)]
 struct Firewall {
@@ -179,23 +177,18 @@ impl Firewall {
     fn call(&self, method: &str, params: &Value) -> Result<Value, String> {
         let mut rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
         let store = rules.as_mut().map_err(|e| e.clone())?;
-        let reply = store.call(method, params)?;
-        if FIREWALL_CHANGES.contains(&method) {
-            conntrack::set_filtering(store.filtering()).map_err(|e| format!("The rule is saved but couldn't be applied: {e}"))?;
-        }
-        Ok(reply)
+        store.call(method, params)
     }
 
     /// Gives every queued connection its verdict, reporting the refused outgoing ones. Ends only on failure.
     fn watch(&self, queue: Queue, hub: &Hub) -> Result<(), String> {
-        let mut owners = conntrack::Owners::default();
         queue.run(|p| {
-            let mut pid = owners.pid(p.proto, p.local, p.remote);
-            if pid == 0 {
-                owners = conntrack::Owners::read();
-                pid = owners.pid(p.proto, p.local, p.remote);
-            }
+            // Read afresh each time: a stale list could name the program that had the port before.
+            let pid = if matches!(p.proto, conntrack::TCP | conntrack::UDP) { conntrack::Owners::read().pid(p.proto, p.local, p.remote) } else { 0 };
             let program = if pid == 0 { None } else { crate::sys::apps::pid_path(pid) };
+            if let Some(path) = &program {
+                conntrack::remember(p.proto, p.local, p.remote, pid, path);
+            }
             let interface = interface_name(p.interface);
             let conn = Conn { outbound: p.outbound, program: program.as_deref(), proto: p.proto, local: p.local, remote: p.remote, interface: interface.as_deref() };
             let allowed = self.rules.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(true, |s| s.allows(&conn));
@@ -219,7 +212,8 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
     // The queue is taken before the rules that fill it are added.
     let ready = Store::load(&path).and_then(|store| {
         let queue = Queue::bind()?;
-        conntrack::set_filtering(store.filtering())?;
+        // Every new connection is looked at, with or without rules: that is when its program can still be named.
+        conntrack::set_filtering(true)?;
         Ok((store, queue))
     });
     match ready {
@@ -245,10 +239,21 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
 /// if the kernel won't give that.
 fn account(hub: &Hub) {
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let mut publish = |ev: crate::sys::etw::NetEvent| {
-        if hub.subscribers() > 0
-            && let Ok(data) = serde_json::to_value(&ev)
+    // When each process's program was last sent: the window can't read it for other users' processes.
+    let mut told = std::collections::HashMap::<u32, Instant>::new();
+    let mut publish = move |ev: crate::sys::etw::NetEvent| {
+        if hub.subscribers() == 0 {
+            return;
+        }
+        if let crate::sys::etw::NetEvent::Data { pid, .. } = ev
+            && pid != 0
+            && told.get(&pid).is_none_or(|at| at.elapsed() >= Duration::from_secs(5))
+            && let Some(path) = conntrack::path_of(pid)
         {
+            hub.publish("proc", json!({ "pid": pid, "path": path }));
+            told.insert(pid, Instant::now());
+        }
+        if let Ok(data) = serde_json::to_value(&ev) {
             hub.publish("net", data);
         }
     };
@@ -258,7 +263,7 @@ fn account(hub: &Hub) {
     }) {
         crate::sys::conntrack::disable();
         eprintln!("counting TCP sockets only: {e}");
-        crate::sys::etw::run_accounting(&stop, publish);
+        crate::sys::etw::run_accounting(&stop, &mut publish);
     }
 }
 

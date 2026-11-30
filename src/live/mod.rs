@@ -531,7 +531,9 @@ impl Backend for LiveBackend {
     }
 
     fn firewall_apps(&self) -> Vec<FirewallApp> {
-        let apps = self.with_db(|db| db.apps());
+        let mut apps = self.with_db(|db| db.apps());
+        // On Linux an unidentified program has no path, so no rule could name it and removing it wouldn't last.
+        apps.retain(|a| cfg!(windows) || !a.path.is_empty());
         let now = crate::clock::now_unix();
         let activity = self.with_db(|db| db.app_activity(Scale::S30, now / 30 * 30 - 39 * 30, now + 1));
         let st = self.shared.state();

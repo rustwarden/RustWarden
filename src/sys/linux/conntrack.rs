@@ -9,6 +9,7 @@ use super::etw::NetEvent;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -156,6 +157,44 @@ pub fn dump() -> Result<Vec<CtFlow>, String> {
     }
 }
 
+/// Owners noted as connections started (by the firewall's hook). A short connection's socket has gone before the next
+/// poll, and so may its program.
+#[derive(Default)]
+struct Starts {
+    connections: HashMap<(u8, SocketAddr, SocketAddr), (u32, Instant)>,
+    paths: HashMap<u32, (String, Instant)>,
+}
+
+/// How long a start is remembered: well past the two minutes a finished connection stays in the table.
+const REMEMBER: Duration = Duration::from_secs(600);
+
+impl Starts {
+    fn remember(&mut self, now: Instant, connection: (u8, SocketAddr, SocketAddr), pid: u32, path: &str) {
+        // Pruned only when large, so a busy machine doesn't pay for it on every connection.
+        if self.connections.len() >= 4096 {
+            self.connections.retain(|_, v| now.duration_since(v.1) < REMEMBER);
+            self.paths.retain(|_, v| now.duration_since(v.1) < REMEMBER);
+        }
+        self.connections.insert(connection, (pid, now));
+        self.paths.insert(pid, (path.to_owned(), now));
+    }
+}
+
+fn starts() -> std::sync::MutexGuard<'static, Starts> {
+    static STARTS: std::sync::LazyLock<Mutex<Starts>> = std::sync::LazyLock::new(Default::default);
+    STARTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes which program opened a connection.
+pub fn remember(proto: u8, local: SocketAddr, remote: SocketAddr, pid: u32, path: &str) {
+    starts().remember(Instant::now(), (proto, canonical(local), canonical(remote)), pid, path);
+}
+
+/// The program of a process: asked of the kernel, else as noted when it opened a connection.
+pub fn path_of(pid: u32) -> Option<String> {
+    super::apps::pid_path(pid).or_else(|| starts().paths.get(&pid).map(|p| p.0.clone()))
+}
+
 /// Which process has each socket, by (protocol, local, remote).
 #[derive(Default)]
 pub struct Owners {
@@ -182,6 +221,9 @@ impl Owners {
     pub fn pid(&self, proto: u8, local: SocketAddr, remote: SocketAddr) -> u32 {
         if let Some(pid) = self.connected.get(&(proto, local, remote)) {
             return *pid;
+        }
+        if let Some(start) = starts().connections.get(&(proto, local, remote)) {
+            return start.0;
         }
         let any: [IpAddr; 2] = [Ipv4Addr::UNSPECIFIED.into(), Ipv6Addr::UNSPECIFIED.into()];
         std::iter::once(local.ip()).chain(any).find_map(|ip| self.bound.get(&(proto, SocketAddr::new(ip, local.port()))).copied()).unwrap_or(0)
@@ -344,7 +386,7 @@ fn filter_script(on: bool) -> String {
         .collect()
 }
 
-/// Starts or stops sending new connections to the daemon.
+/// Starts (or stops) sending new connections to the daemon.
 pub fn set_filtering(on: bool) -> Result<(), String> {
     nft(&filter_script(on))
 }
@@ -482,6 +524,16 @@ mod tests {
         // A program's own traffic to the same address is still its traffic.
         let mut t = Tracker::default();
         assert_eq!(t.events(vec![tunnel], false, &m, owned(&[(UDP, "10.0.0.2:51820", "203.0.113.5:51820", 5)])).len(), 2);
+    }
+
+    #[test]
+    fn a_connection_that_closed_before_the_poll_keeps_its_program() {
+        let (local, remote) = ("10.0.0.2:41999", "198.51.100.7:443");
+        remember(TCP, addr(local), addr(remote), 777_000_001, "/usr/bin/quick");
+        let mut t = Tracker::default();
+        let ev = t.events(vec![ct(99, TCP, local, remote, 10, 10)], false, &machine(), Owners::default);
+        assert!(matches!(ev[..], [NetEvent::Data { pid: 777_000_001, .. }, NetEvent::Data { pid: 777_000_001, .. }]));
+        assert_eq!(path_of(777_000_001).as_deref(), Some("/usr/bin/quick"));
     }
 
     #[test]

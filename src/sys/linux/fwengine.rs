@@ -182,11 +182,6 @@ impl Store {
         allowed || !c.outbound || !self.saved.block_outbound
     }
 
-    /// Whether any connection could be refused, so the daemon needn't look at connections at all otherwise.
-    pub fn filtering(&self) -> bool {
-        self.saved.block_outbound || self.saved.rules.iter().any(|r| r.enabled && r.block)
-    }
-
     fn listed(&self, keep: impl Fn(&RuleSpec) -> bool) -> Vec<Rule> {
         self.saved
             .rules
@@ -317,9 +312,9 @@ mod tests {
     fn a_block_beats_an_allow_and_otherwise_the_default_decides() {
         let mut s = store("order");
         let web = conn("/usr/bin/web", "93.184.216.34:443");
-        assert!(s.allows(&web) && !s.filtering());
+        assert!(s.allows(&web));
         s.call("fw.set_default", &json!({ "blocked": [true, true, true] })).unwrap();
-        assert!(!s.allows(&web) && s.filtering());
+        assert!(!s.allows(&web));
         add(&mut s, json!({ "name": "allow web", "program": "/usr/bin/web", "block": false })).unwrap();
         assert!(s.allows(&web));
         assert!(!s.allows(&conn("/usr/bin/other", "93.184.216.34:443")));
@@ -362,7 +357,7 @@ mod tests {
         for bad in [json!({ "remote_addrs": "example.com" }), json!({ "remote_ports": "http" }), json!({ "local_ports": "9-1" }), json!({ "name": " " })] {
             assert!(add(&mut s, bad.clone()).is_err(), "{bad}");
         }
-        assert!(!s.filtering());
+        assert!(s.listed(|r| r.block).is_empty());
     }
 
     #[test]

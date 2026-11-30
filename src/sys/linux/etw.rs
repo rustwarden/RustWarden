@@ -38,7 +38,22 @@ pub fn parse_dns(_id: u16, _pid: u32, _d: &[u8]) -> Option<NetEvent> {
 pub fn inject(_event: NetEvent) {}
 
 pub fn cached_path(pid: u32) -> Option<String> {
-    super::apps::pid_path(pid)
+    super::apps::pid_path(pid).or_else(|| PATHS.lock().unwrap_or_else(|e| e.into_inner()).get(&pid).cloned())
+}
+
+/// The programs the daemon has named: this user can't read them for other users' processes.
+static PATHS: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Takes in a `proc` event's data.
+fn note_program(data: &serde_json::Value) {
+    if let (Some(pid), Some(path)) = (data["pid"].as_u64().and_then(|p| u32::try_from(p).ok()), data["path"].as_str()) {
+        let mut paths = PATHS.lock().unwrap_or_else(|e| e.into_inner());
+        // Starting again is harmless: the daemon repeats each name while the program has traffic.
+        if paths.len() >= 8192 {
+            paths.clear();
+        }
+        paths.insert(pid, path.to_owned());
+    }
 }
 
 /// Parent of a process, from `/proc/<pid>/stat`.
@@ -340,7 +355,13 @@ fn follow_daemon(stop: &std::sync::atomic::AtomicBool, tx: &SyncSender<NetEvent>
                 acknowledged = true;
             }
             Ok(_) => {
-                if let Ok(p) = serde_json::from_str::<Pushed>(&line)
+                let pushed = serde_json::from_str::<Pushed>(&line);
+                if let Ok(p) = &pushed
+                    && p.event == "proc"
+                {
+                    note_program(&p.data);
+                }
+                if let Ok(p) = pushed
                     && p.event == "net"
                     && let Ok(ev) = serde_json::from_value::<NetEvent>(p.data)
                     && tx.try_send(ev).is_err()
@@ -416,6 +437,13 @@ mod tests {
 
     fn sock(inode: u64, sent: u64, received: u64) -> sockdiag::DiagSock {
         sockdiag::DiagSock { local: "10.0.0.2:50000".parse().unwrap(), remote: "93.184.216.34:443".parse().unwrap(), inode, sent, received }
+    }
+
+    #[test]
+    fn a_program_named_by_the_daemon_is_remembered() {
+        note_program(&serde_json::json!({ "pid": 4_000_000_001u32, "path": "/usr/lib/systemd/systemd-resolved" }));
+        assert_eq!(cached_path(4_000_000_001).as_deref(), Some("/usr/lib/systemd/systemd-resolved"));
+        note_program(&serde_json::json!({ "pid": "x" }));
     }
 
     #[test]
