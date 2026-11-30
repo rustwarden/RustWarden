@@ -1970,7 +1970,7 @@ impl eframe::App for RustWarden {
             self.status_strip(ui);
         }
 
-        if self.settings.mode == Mode::Live && !self.service && !cfg!(debug_assertions) {
+        if crate::sys::CAN_ELEVATE && self.settings.mode == Mode::Live && !self.service && !cfg!(debug_assertions) {
             Panel::bottom("install_service").exact_size(36.0).frame(Frame::NONE.fill(theme::banner_bg()).stroke(Stroke::new(1.0, theme::border()))).show(ui, |ui| {
                 crate::ui::row_in(ui, ui.max_rect().shrink2(vec2(16.0, 0.0)), |ui| {
                     ui.label("The RustWarden service isn't installed, so it can't open as administrator without a prompt.");

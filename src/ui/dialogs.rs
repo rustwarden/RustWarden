@@ -1652,6 +1652,9 @@ fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
                     }
                 }
             });
+            if !cfg!(windows) {
+                return;
+            }
             group(ui, "Windows service", |c| {
                 c.row("Service", "Lets RustWarden open as administrator without a prompt. Installing or removing it asks for administrator approval once and restarts RustWarden.", |ui| {
                     let installed = ui.data(|d| d.get_temp::<bool>(egui::Id::NULL.with("service_installed"))).unwrap_or(false);
@@ -1992,7 +1995,7 @@ fn startup_controls(ui: &mut Ui) {
     };
     ui.add_space(4.0);
     let mut change = None;
-    if crate::widgets::switch(ui, &mut st.startup, "Start RustWarden when Windows starts").changed() {
+    if crate::widgets::switch(ui, &mut st.startup, if cfg!(windows) { "Start RustWarden when Windows starts" } else { "Start RustWarden when you sign in" }).changed() {
         // Hidden is on by default when first enabled.
         change = Some((st.startup, st.hidden || st.startup));
     }
