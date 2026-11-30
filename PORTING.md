@@ -28,6 +28,11 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
   live (`~/rustwarden-dev-tools/netrules_test.py`), the Settings rows not by eye. Nothing is saved in the daemon: a crashed window
   leaves them until its next start or a daemon restart. The firewall's queue chains sit at priority -110, before address translation.
 - Router discovery for plugins (UPnP, shared file) and alerts to the journal (`journalctl -t RustWarden`): unit tests only.
+- thinkbroadband sign-in browser (shared `sys/webview.rs`, WebKitGTK): the hidden fetch helper runs live and passes the site's
+  browser check; **signing in with an account is untried**. WebKit's own sandbox is off, as wry leaves it.
+- Plugin helper programs: Linux names, the executable bit, and the Linux cloudflared download (checksum from GitHub's release
+  metadata; the download itself untried). Plugins learn the platform from `RW_HOST_LINUX`, set by `build.rs`. **Speedtest still
+  downloads Ookla's Windows program**: it needs the Linux checksums (user asked to approve the download) or hiding.
 - Windows wording replaced; "import another firewall app's rules" hidden.
 - Tests or probes only: change alerts, theme and accent, ping, start at login, file dialogs, program names and icons (probed),
   wallpaper export.
@@ -35,7 +40,7 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
 ### Left to do
 1. *Fixed:* a stopped window (log out, `systemctl stop`) now ends Prompt and Block All. A crashed one still leaves blocking on until
    its next start, as on Windows.
-2. Remaining parity: thinkbroadband sign-in (WebKitGTK); a simulated bad connection (Windows: delay and loss in the driver);
+2. Remaining parity: the Speedtest plugin (above); a simulated bad connection (Windows: delay and loss in the driver);
    hide any control that still can't work. No services view is needed: Windows splits shared `svchost.exe` processes by service,
    and every Linux service is its own program.
 3. Smaller gaps: refused connections time out rather than fail at once; limits drop rather than delay; Connections lists TCP only;

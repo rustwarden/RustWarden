@@ -57,6 +57,10 @@ fn bundle_plugins() {
     for (_, krate) in PLUGINS {
         cmd.args(["-p", krate]);
     }
+    // The plugins are wasm, so they are told which system will run them: some download a program made for it.
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+        cmd.env("RW_HOST_LINUX", "1");
+    }
     cmd.env("CARGO_TARGET_DIR", &target_dir)
         // Small plugins: they are embedded in the exe.
         .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")

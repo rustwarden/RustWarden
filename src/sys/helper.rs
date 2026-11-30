@@ -49,7 +49,8 @@ type Split = (Vec<(String, String)>, Vec<String>);
 
 fn split_env(args: Vec<String>, folder: &str) -> Result<Split, String> {
     let inside = |v: &str| {
-        let (v, f) = (v.replace('/', "\\").to_ascii_lowercase(), folder.to_ascii_lowercase());
+        let slashes = |p: &str| p.replace('/', "\\").to_ascii_lowercase();
+        let (v, f) = (slashes(v), slashes(folder));
         !v.split('\\').any(|part| part == "..") && (v == f || v.starts_with(&format!("{}\\", f.trim_end_matches('\\'))))
     };
     let (mut env, mut rest) = (Vec::new(), Vec::new());
@@ -66,9 +67,22 @@ fn split_env(args: Vec<String>, folder: &str) -> Result<Split, String> {
     Ok((env, rest))
 }
 
-/// A plain file name ending in .exe: no folders, no tricks.
+/// A plain program file name (ending in .exe on Windows): no folders, no tricks.
 pub fn valid_exe_name(name: &str) -> bool {
-    name.len() <= 64 && name.to_ascii_lowercase().ends_with(".exe") && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    let kind = if cfg!(windows) { name.to_ascii_lowercase().ends_with(".exe") } else { name.starts_with(|c: char| c.is_ascii_alphanumeric()) };
+    name.len() <= 64 && kind && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// Lets the downloaded program be run, which a file's mode decides outside Windows.
+#[cfg(not(windows))]
+fn make_runnable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("Can't make {} runnable: {e}", path.display()))
+}
+
+#[cfg(windows)]
+fn make_runnable(_path: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 fn sha_of(path: &Path) -> String {
@@ -170,8 +184,8 @@ fn confirmed(plugin: &str, exe: &str) -> Option<String> {
     CHECKED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, e, _)| p == plugin && e == exe).map(|(.., sha)| sha.clone())
 }
 
-/// Downloads `url`, checks it against `zip_sha256` and unpacks `exe` from it (a url ending in `.exe` is the program
-/// itself, so it is only checked). Blocks, so callers run it on a worker.
+/// Downloads `url`, checks it against `zip_sha256` and unpacks `exe` from it (a url ending in the program's name or in
+/// `.exe` is the program itself, so it is only checked). Blocks, so callers run it on a worker.
 pub fn install(plugin: &str, url: &str, zip_sha256: &str, exe: &str) -> Result<(), String> {
     if !valid_exe_name(exe) {
         return Err("that isn't a program name".into());
@@ -195,17 +209,29 @@ pub fn install(plugin: &str, url: &str, zip_sha256: &str, exe: &str) -> Result<(
         let _ = std::fs::remove_file(&zip);
         return Err("The download did not match the expected checksum, so it was thrown away.".into());
     }
-    if url.to_ascii_lowercase().ends_with(".exe") {
+    if is_the_program(url, exe) {
         let _ = std::fs::remove_file(dir.join(exe));
-        return std::fs::rename(&zip, dir.join(exe)).map_err(|e| format!("Can't save {exe}: {e}"));
+        std::fs::rename(&zip, dir.join(exe)).map_err(|e| format!("Can't save {exe}: {e}"))?;
+        return make_runnable(&dir.join(exe));
     }
-    // tar.exe ships with Windows 10+ and reads zip files, so no archive crate is needed.
+    // tar.exe ships with Windows 10+ and reads zip files (Linux's tar reads the .tgz releases), so no archive crate is
+    // needed.
     let mut tar = crate::sys::tool("tar.exe");
     tar.args(["-xf", "download.zip", exe]).current_dir(&dir);
     let unpacked = run_tool(&mut tar, "Can't unpack it");
     let _ = std::fs::remove_file(&zip);
     unpacked?;
-    if dir.join(exe).is_file() { Ok(()) } else { Err(format!("The download didn't contain {exe}")) }
+    if !dir.join(exe).is_file() {
+        return Err(format!("The download didn't contain {exe}"));
+    }
+    make_runnable(&dir.join(exe))
+}
+
+/// Whether the download is the program itself rather than an archive holding it. A Linux release is often named after
+/// the program and its platform (`cloudflared-linux-amd64`), with no ending at all.
+fn is_the_program(url: &str, exe: &str) -> bool {
+    let file = url.rsplit('/').next().unwrap_or(url).to_ascii_lowercase();
+    file.ends_with(".exe") || (!cfg!(windows) && !file.contains('.') && file.starts_with(&exe.to_ascii_lowercase()))
 }
 
 /// Runs a tool that needs no administrator rights (see `proc`) and waits; its first line of errors is the reason it failed.
@@ -375,9 +401,18 @@ mod tests {
     #[test]
     fn only_plain_exe_names_are_programs() {
         assert!(valid_exe_name("speedtest.exe") && valid_exe_name("My-Tool_2.EXE"));
-        for bad in ["", "tool", "tool.dll", "..\\tool.exe", "dir/tool.exe", "a b.exe", "tool.exe;calc"] {
+        for bad in ["", "..\\tool.exe", "dir/tool.exe", "a b.exe", "tool.exe;calc", "../tool"] {
             assert!(!valid_exe_name(bad), "{bad}");
         }
+        // Only Windows tells a program by its ending.
+        assert_eq!((valid_exe_name("cloudflared"), valid_exe_name(".hidden")), (!cfg!(windows), false));
+    }
+
+    #[test]
+    fn a_download_named_after_the_program_is_the_program() {
+        assert!(is_the_program("https://x.example/v1/tool-windows.exe", "tool.exe"));
+        assert!(!is_the_program("https://x.example/v1/tool-linux.tgz", "tool"));
+        assert_eq!(is_the_program("https://x.example/v1/cloudflared-linux-amd64", "cloudflared"), !cfg!(windows));
     }
 
     #[test]

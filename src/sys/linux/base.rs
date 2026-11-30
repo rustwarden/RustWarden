@@ -5,7 +5,8 @@ use std::sync::Mutex;
 
 /// A system tool by its bare name (Linux resolves it through PATH; privileged code should use [`tool_path`]).
 pub fn tool(name: &str) -> std::process::Command {
-    std::process::Command::new(name)
+    // Callers name the Windows program ("curl.exe"); here it is the same tool without the ending.
+    std::process::Command::new(name.strip_suffix(".exe").unwrap_or(name))
 }
 
 /// The window never restarts itself as root: the daemon does the privileged work, so nothing offers it.

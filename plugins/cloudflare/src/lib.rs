@@ -12,9 +12,15 @@ use std::cell::RefCell;
 struct Cloudflare;
 
 const VERSION: &str = "2026.10.7";
-const URL: &str = "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-windows-amd64.exe";
-const SHA256: &str = "2493dbc168923bb3e59e5e7716f71deced92992eea9acd6e9d74f84ac7751343";
-const EXE: &str = "cloudflared.exe";
+/// Whether RustWarden is the Linux build (set when it builds its plugins), which needs the Linux program.
+const LINUX: bool = option_env!("RW_HOST_LINUX").is_some();
+const URL: &str = if LINUX {
+    "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-linux-amd64"
+} else {
+    "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-windows-amd64.exe"
+};
+const SHA256: &str = if LINUX { "1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872" } else { "2493dbc168923bb3e59e5e7716f71deced92992eea9acd6e9d74f84ac7751343" };
+const EXE: &str = if LINUX { "cloudflared" } else { "cloudflared.exe" };
 const MODES: [&str; 2] = ["Log in with Cloudflare", "Tunnel token"];
 const LOG_LINES: usize = 14;
 
@@ -63,8 +69,9 @@ fn url_in(line: &str) -> Option<String> {
 /// pointed there, so nothing lands outside the plugin's data.
 fn args_for(step: Step, name: &str, host: &str, service: &str, token: &str, login: &str) -> Vec<String> {
     let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let folder = format!(r"{{dir}}\{login}");
-    let cert = format!(r"{folder}\.cloudflared\cert.pem");
+    let slash = if LINUX { "/" } else { r"\" };
+    let folder = format!("{{dir}}{slash}{login}");
+    let cert = format!("{folder}{slash}.cloudflared{slash}cert.pem");
     let mut a = vec![format!("env:USERPROFILE={folder}"), format!("env:HOME={folder}")];
     a.extend(match step {
         Step::Login => v(&["tunnel", "--origincert", &cert, "login"]),
@@ -257,7 +264,7 @@ fn page() -> UiTree {
             title: String::new(),
             rows: vec![setting(
                 "Download cloudflared",
-                &format!("About 55 MB from github.com/cloudflare/cloudflared, version {VERSION}. Only kept if its SHA-256 is {SHA256}."),
+                &format!("About {} MB from github.com/cloudflare/cloudflared, version {VERSION}. Only kept if its SHA-256 is {SHA256}.", if LINUX { 40 } else { 55 }),
                 UiTree::Button { id: "install".into(), text: "Download".into() },
             )],
         });
