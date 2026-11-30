@@ -31,8 +31,14 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
 - thinkbroadband sign-in browser (shared `sys/webview.rs`, WebKitGTK): the hidden fetch helper runs live and passes the site's
   browser check; **signing in with an account is untried**. WebKit's own sandbox is off, as wry leaves it.
 - Plugin helper programs: Linux names, the executable bit, and the Linux cloudflared download (checksum from GitHub's release
-  metadata; the download itself untried). Plugins learn the platform from `RW_HOST_LINUX`, set by `build.rs`. **Speedtest still
-  downloads Ookla's Windows program**: it needs the Linux checksums (user asked to approve the download) or hiding.
+  metadata; the download itself untried). The Speedtest plugin downloads Ookla's Linux archive the same way (checksums computed 2026-11-30;
+  a run is untried). Plugins learn the platform from `RW_HOST_LINUX`, set by `build.rs`.
+- Packaging: `sh packaging/linux/build-deb.sh` writes `dist/rustwarden_<version>_amd64.deb` (service unit, AppArmor profiles,
+  desktop entry, icon, extension, maintainer scripts). The install switches the extension on and offers to log out
+  (`sys/linux/setup.rs`, `--finish-setup`). Updates: the window downloads `RustWarden.deb`, and `pkexec rustwarden
+  --install-update` checks the signature again in a root-only folder before `apt-get` installs it.
+  `release.yml` and `release-dev.yml` build Windows and Linux and publish only if both pass. **Untried: installing on a
+  system, AppArmor enforcing, an update, the workflows.**
 - Windows wording replaced; "import another firewall app's rules" hidden.
 - Tests or probes only: change alerts, theme and accent, ping, start at login, file dialogs, program names and icons (probed),
   wallpaper export.
@@ -40,19 +46,13 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
 ### Left to do
 1. *Fixed:* a stopped window (log out, `systemctl stop`) now ends Prompt and Block All. A crashed one still leaves blocking on until
    its next start, as on Windows.
-2. Remaining parity: the Speedtest plugin (above); a simulated bad connection (Windows: delay and loss in the driver);
+2. Remaining parity: a simulated bad connection (Windows: delay and loss in the driver);
    hide any control that still can't work. No services view is needed: Windows splits shared `svchost.exe` processes by service,
    and every Linux service is its own program.
 3. Smaller gaps: refused connections time out rather than fail at once; limits drop rather than delay; Connections lists TCP only;
    popups show in the dock while open; no Linux update notice; the first run after the change monitors arrived raises one alert per
    startup entry; snap programs recorded before stable paths appear twice (development databases only).
-4. Packaging: `.deb` with the daemon's systemd unit, `.desktop` file, icon (`hicolor/256x256/apps/rustwarden.png`), the extension
-   (`/usr/share/gnome-shell/extensions/`, loads at next login, must be enabled), group `rustwarden`, removal of the nftables table and
-   limits on uninstall. Depends also need `zenity`, `libnotify-bin`, `pipewire-bin`. The unit tested on the VM:
-   `CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH`, `ProtectSystem=strict`,
-   `ProtectHome=read-only`, `RuntimeDirectory=rustwarden`, `StateDirectory=rustwarden`, `NoNewPrivileges=yes`,
-   `SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd @mount @module @reboot @swap @raw-io`.
-5. AppArmor profiles, the joint release workflow, docs (`docs/`, FEATURES.md, `changes.md`) and versioning (not bumped on this branch).
+4. Packaging is written (above); left: the live install test, docs for FEATURES.md and changes.md, versioning.
 
 ### The VM's development setup
 - Daemon: system service `rustwarden-dev` (installed by `~/rustwarden-dev-daemon.sh`; runs `target/debug/rustwarden --daemon`).

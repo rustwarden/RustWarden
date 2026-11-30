@@ -34,3 +34,6 @@ graphify-out/graph.html
 
 # MkDocs build output (mkdocs build / serve)
 /site
+
+# Linux packages built by packaging/linux/build-deb.sh
+/dist

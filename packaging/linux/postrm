@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null; then
+    # The profile file is a configuration file and stays until purged; unload it with the program gone.
+    [ ! -e /etc/apparmor.d/rustwarden ] || apparmor_parser -R /etc/apparmor.d/rustwarden 2>/dev/null || true
+fi
+if [ "$1" = purge ]; then
+    # The saved firewall rules and limits.
+    rm -rf /var/lib/rustwarden
+fi
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi

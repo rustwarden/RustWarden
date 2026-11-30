@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+# Stopping the service ends its blocking and removes its firewall table and limits.
+if [ -d /run/systemd/system ]; then
+    case "$1" in
+    remove | deconfigure) systemctl disable --now --quiet rustwarden.service || true ;;
+    upgrade) systemctl stop --quiet rustwarden.service || true ;;
+    esac
+fi

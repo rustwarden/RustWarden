@@ -1,0 +1,28 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+
+# Members of this group may use the service, besides administrators.
+getent group rustwarden >/dev/null || groupadd --system rustwarden
+
+if command -v apparmor_parser >/dev/null && [ -d /sys/kernel/security/apparmor ]; then
+    apparmor_parser -r -T -W /etc/apparmor.d/rustwarden || echo "RustWarden: the AppArmor profiles could not be loaded." >&2
+fi
+
+if command -v gtk-update-icon-cache >/dev/null; then
+    gtk-update-icon-cache -qf /usr/share/icons/hicolor || true
+fi
+
+[ -d /run/systemd/system ] || exit 0
+systemctl daemon-reload
+systemctl enable --quiet rustwarden.service
+systemctl restart rustwarden.service
+
+# In each signed-in desktop session: switch the GNOME extension on and offer to log out if it isn't loaded yet.
+loginctl list-sessions --no-legend 2>/dev/null | while read -r session _; do
+    [ "$(loginctl show-session "$session" -p Class --value)" = user ] || continue
+    case "$(loginctl show-session "$session" -p Type --value)" in wayland | x11) ;; *) continue ;; esac
+    user=$(loginctl show-session "$session" -p Name --value)
+    systemd-run --user --machine="$user@.host" --quiet --collect /usr/bin/rustwarden --finish-setup </dev/null >/dev/null 2>&1 || true
+done
+echo "RustWarden: log out and back in once, so that GNOME loads its popup extension."

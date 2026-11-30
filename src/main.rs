@@ -103,6 +103,21 @@ fn main() -> eframe::Result {
         // The Linux root daemon (started by systemd): firewall, accounting and limits for the window (see daemon.rs).
         #[cfg(not(windows))]
         Some("--daemon") => std::process::exit(daemon::run()),
+        // Run by the Linux package in each signed-in session: the GNOME extension and the offer to log out.
+        #[cfg(not(windows))]
+        Some("--finish-setup") => std::process::exit(sys::setup::finish()),
+        // Run as root through pkexec by the window: installs a downloaded, signed update.
+        #[cfg(not(windows))]
+        Some("--install-update") => {
+            let done = std::env::args().nth(2).ok_or_else(|| "no folder given".to_owned()).and_then(|dir| update::install_as_root(std::path::Path::new(&dir)));
+            std::process::exit(done.map_or_else(
+                |e| {
+                    eprintln!("{e}");
+                    1
+                },
+                |()| 0,
+            ))
+        }
         Some("--service") => {
             let _ = sys::autostart::run_dispatcher();
             return Ok(());
@@ -160,6 +175,10 @@ fn main() -> eframe::Result {
     }));
     // Before the window starts any thread, so that they all leave the stop signals to the one waiting for them.
     sys::watch_stop_signals();
+    #[cfg(not(windows))]
+    if shots.is_none() {
+        sys::setup::first_run();
+    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("RustWarden")
         .with_app_id(APP_ID)

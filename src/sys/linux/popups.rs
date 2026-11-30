@@ -11,7 +11,8 @@ fn owned(reply: &str) -> bool {
     reply.trim() == "(true,)"
 }
 
-fn ask() -> bool {
+/// Whether the extension is running now.
+pub fn active() -> bool {
     let out = std::process::Command::new("gdbus")
         .args(["call", "--session", "--timeout", "2", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", BUS_NAME])
         .stdin(std::process::Stdio::null())
@@ -30,7 +31,7 @@ pub fn placed_by_shell() -> bool {
     WATCH.call_once(|| {
         let _ = std::thread::Builder::new().name("popup-placer".into()).spawn(|| {
             loop {
-                PLACED.store(ask(), Ordering::Relaxed);
+                PLACED.store(active(), Ordering::Relaxed);
                 std::thread::sleep(Duration::from_secs(3));
             }
         });

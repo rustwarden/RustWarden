@@ -1,0 +1,29 @@
+[Unit]
+Description=RustWarden service (firewall, traffic accounting and limits)
+Documentation=https://github.com/rustwarden/RustWarden
+After=network-pre.target
+
+[Service]
+ExecStart=/usr/bin/rustwarden --daemon
+# Removes the connection hook even if the service crashed.
+ExecStopPost=-/usr/sbin/nft delete table inet rustwarden
+Restart=on-failure
+RestartSec=2
+# Missing on systems without AppArmor, which the leading dash allows.
+AppArmorProfile=-rustwarden-daemon
+RuntimeDirectory=rustwarden
+StateDirectory=rustwarden
+# Only what the service needs: the firewall and sockets, and reading other users' processes to name them.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+# Reading a process is allowed, controlling or writing into one is not.
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd @mount @module @reboot @swap @raw-io
+
+[Install]
+WantedBy=multi-user.target

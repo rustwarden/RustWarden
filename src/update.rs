@@ -26,7 +26,11 @@ fn public_from(version: &str) -> bool {
 const CHECK_QUERY: &str = "updatecheck=true";
 /// Release assets are named after the exe. Releases made right after the rebrand carry `RustWarden.exe*`, earlier and later ones
 /// `RustyWire.exe*`, so both are accepted (the current name first).
+#[cfg(windows)]
 const ASSET_STEMS: [&str; 2] = ["RustWarden.exe", "RustyWire.exe"];
+/// Linux releases publish the package, with its checksum and signature beside it.
+#[cfg(not(windows))]
+const ASSET_STEMS: [&str; 1] = ["RustWarden.deb"];
 const SHA_SUFFIX: &str = ".sha256";
 const SIG_SUFFIX: &str = ".sha256.sig";
 /// Public half of the release signing key (uncompressed P-256 point; the private half is the repo secret `UPDATE_SIGNING_KEY`).
@@ -152,6 +156,7 @@ pub static PROGRESS: AtomicU32 = AtomicU32::new(0);
 
 /// Downloads the release next to the running exe, checks its SHA-256, swaps it in and returns the exe's path.
 /// The running exe is renamed to `.old` (Windows allows that, not deleting), so a restart picks up the new one.
+#[cfg(windows)]
 pub fn install(rel: &Release) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let new = exe.with_extension("exe.new");
@@ -161,24 +166,8 @@ pub fn install(rel: &Release) -> Result<PathBuf, String> {
     let wanted = download_sha(&rel.sha_url, &rel.sig_url, &rel.version)?;
     let _ = std::fs::remove_file(&new);
     let name = new.file_name().and_then(|n| n.to_str()).ok_or("Bad file name")?;
-    PROGRESS.store(0, Ordering::Relaxed);
-    // curl writes straight to the file, so its growth against the published size is the progress.
-    let done = AtomicBool::new(false);
-    let got = std::thread::scope(|s| {
-        s.spawn(|| {
-            while !done.load(Ordering::Relaxed) {
-                if let (Ok(m), true) = (std::fs::metadata(&new), rel.exe_size > 0) {
-                    PROGRESS.store((m.len() * 100 / rel.exe_size).min(100) as u32, Ordering::Relaxed);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        });
-        let r = get(&rel.exe_url, "application/octet-stream", Some((dir, name)));
-        done.store(true, Ordering::Relaxed);
-        r
-    });
-    let (status, _) = got?;
-    let verified = expect_ok(status).and_then(|()| verify(&new, &wanted));
+    let got = download(&rel.exe_url, rel.exe_size, dir, name);
+    let verified = got.and_then(|()| verify(&new, &wanted));
     if let Err(e) = verified {
         let _ = std::fs::remove_file(&new);
         return Err(e);
@@ -199,6 +188,120 @@ pub fn install(rel: &Release) -> Result<PathBuf, String> {
         return Err(format!("Could not put the new exe in place ({e})"));
     }
     Ok(exe)
+}
+
+/// Saves `url` as `dir/name`, keeping [`PROGRESS`] up to date against its published `size`.
+fn download(url: &str, size: u64, dir: &Path, name: &str) -> Result<(), String> {
+    let file = dir.join(name);
+    PROGRESS.store(0, Ordering::Relaxed);
+    // curl writes straight to the file, so its growth against the published size is the progress.
+    let done = AtomicBool::new(false);
+    let got = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                if let (Ok(m), true) = (std::fs::metadata(&file), size > 0) {
+                    PROGRESS.store((m.len() * 100 / size).min(100) as u32, Ordering::Relaxed);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        let r = get(url, "application/octet-stream", Some((dir, name)));
+        done.store(true, Ordering::Relaxed);
+        r
+    });
+    expect_ok(got?.0)
+}
+
+/// The package, its signed checksum and the signature, as saved for the installer.
+#[cfg(not(windows))]
+const SAVED: [&str; 3] = ["RustWarden.deb", "RustWarden.deb.sha256", "RustWarden.deb.sha256.sig"];
+/// Where the root side keeps its own copy while checking and installing it.
+#[cfg(not(windows))]
+const STAGING: &str = "/var/cache/rustwarden-update";
+
+/// Downloads the release's package, checks it, and has it installed by this program run as root through polkit, which
+/// asks for an administrator's password. Returns the installed program's path.
+#[cfg(not(windows))]
+pub fn install(rel: &Release) -> Result<PathBuf, String> {
+    let dir = crate::settings::data_dir().join("update");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+    for (url, name) in [(&rel.sha_url, SAVED[1]), (&rel.sig_url, SAVED[2])] {
+        download(url, 0, &dir, name)?;
+    }
+    download(&rel.exe_url, rel.exe_size, &dir, SAVED[0])?;
+    // Checked here too, so a bad download is reported without asking for a password.
+    verify_package(&dir)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let out = std::process::Command::new("pkexec").arg(exe).arg("--install-update").arg(&dir).stdin(std::process::Stdio::null()).output();
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = out.map_err(|e| format!("Can't ask for permission to install ({e})"))?;
+    match out.status.code() {
+        Some(0) => Ok(PathBuf::from("/usr/bin/rustwarden")),
+        // pkexec: the password window was closed, or the password wasn't accepted.
+        Some(126 | 127) => Err("No permission was given, so nothing was installed.".into()),
+        _ => Err(String::from_utf8_lossy(&out.stderr).lines().rfind(|l| !l.trim().is_empty()).unwrap_or("The installation failed.").to_owned()),
+    }
+}
+
+/// Checks the signature on the saved checksum and the package against it; returns the signed version.
+#[cfg(not(windows))]
+fn verify_package(dir: &Path) -> Result<String, String> {
+    let read = |name: &str| std::fs::read(dir.join(name)).map_err(|e| format!("Can't read {name}: {e}"));
+    let (checksum, signature) = (read(SAVED[1])?, read(SAVED[2])?);
+    check_signature(&SIGNING_KEY, &checksum, &signature)?;
+    let text = String::from_utf8_lossy(&checksum);
+    verify(&dir.join(SAVED[0]), &parse_sha(&text)?)?;
+    signed_version(&text).map(str::to_owned).ok_or_else(|| "The release's checksum names no version. Nothing was installed.".into())
+}
+
+/// Copies a file the calling user `uid` owns. A link, or anyone else's file, is refused: this runs as root.
+#[cfg(not(windows))]
+fn copy_own_file(from: &Path, to: &Path, uid: u32) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let failed = |e: std::io::Error| format!("Can't copy {}: {e}", from.display());
+    let mut source = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(from).map_err(failed)?;
+    let meta = source.metadata().map_err(failed)?;
+    if !meta.is_file() || meta.uid() != uid || meta.len() > 500 << 20 {
+        return Err(format!("{} isn't a download of yours", from.display()));
+    }
+    let mut target = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(to).map_err(failed)?;
+    std::io::copy(&mut source, &mut target).map(|_| ()).map_err(failed)
+}
+
+/// `rustwarden --install-update <folder>`, run as root through pkexec: installs the package in `from` if the release
+/// key signed it and it isn't older than this program. It is checked in a copy only root can change.
+#[cfg(not(windows))]
+pub fn install_as_root(from: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    if !crate::sys::is_elevated() {
+        return Err("Installing an update needs root.".into());
+    }
+    let caller: u32 = std::env::var("PKEXEC_UID").ok().and_then(|u| u.parse().ok()).ok_or("This is only run through pkexec.")?;
+    let staging = Path::new(STAGING);
+    let _ = std::fs::remove_dir_all(staging);
+    std::fs::DirBuilder::new().mode(0o700).create(staging).map_err(|e| format!("Can't create {STAGING}: {e}"))?;
+    let result = (|| {
+        for name in SAVED {
+            copy_own_file(&from.join(name), &staging.join(name), caller)?;
+        }
+        let version = verify_package(staging)?;
+        if is_newer(env!("CARGO_PKG_VERSION"), &version) {
+            return Err(format!("{version} is older than the installed {}. Nothing was installed.", env!("CARGO_PKG_VERSION")));
+        }
+        // Readable by apt's unprivileged user, still changeable by root alone.
+        std::fs::set_permissions(staging, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        let status = std::process::Command::new("/usr/bin/apt-get")
+            .args(["install", "--yes", "--no-remove", "./RustWarden.deb"])
+            .current_dir(staging)
+            .env("DEBIAN_FRONTEND", "noninteractive")
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|e| format!("Can't run apt-get ({e})"))?;
+        if status.success() { Ok(()) } else { Err("apt-get couldn't install the package.".into()) }
+    })();
+    let _ = std::fs::remove_dir_all(staging);
+    result
 }
 
 /// Removes files an earlier update left behind.
@@ -330,9 +433,11 @@ fn parse_sha(text: &str) -> Result<String, String> {
 
 fn verify(file: &Path, wanted: &str) -> Result<(), String> {
     let mut head = [0u8; 2];
-    let is_exe = std::fs::File::open(file).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && &head == b"MZ";
-    if !is_exe {
-        return Err("The download is not a Windows program".into());
+    // A Windows program starts "MZ"; a Debian package is an `ar` archive.
+    let magic: &[u8; 2] = if cfg!(windows) { b"MZ" } else { b"!<" };
+    let right = std::fs::File::open(file).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && &head == magic;
+    if !right {
+        return Err(if cfg!(windows) { "The download is not a Windows program" } else { "The download is not a package" }.into());
     }
     let got = crate::sys::apps::hash_file(&file.to_string_lossy());
     if got.is_empty() {
@@ -403,6 +508,26 @@ mod tests {
         assert!(!is_newer("0.99.3-dev", "0.99.3"));
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_takes_the_package_and_only_files_the_caller_owns() {
+        let a = |n: &str| ApiAsset { url: n.into(), browser_download_url: String::new(), size: 1, name: n.into() };
+        let assets = [a("RustWarden.exe"), a("RustWarden.deb"), a("RustWarden.deb.sha256")];
+        assert_eq!(find_asset(&assets, "").unwrap().url, "RustWarden.deb");
+        let dir = std::env::temp_dir().join(format!("rw-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a"), "x").unwrap();
+        std::os::unix::fs::symlink(dir.join("a"), dir.join("link")).unwrap();
+        // SAFETY: getuid has no preconditions.
+        let me = unsafe { libc::getuid() };
+        assert!(copy_own_file(&dir.join("a"), &dir.join("b"), me).is_ok());
+        assert!(copy_own_file(&dir.join("a"), &dir.join("c"), me + 1).is_err());
+        assert!(copy_own_file(&dir.join("link"), &dir.join("d"), me).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn finds_assets_under_either_exe_name() {
         let a = |n: &str| ApiAsset { url: n.into(), browser_download_url: String::new(), size: 1, name: n.into() };
@@ -445,7 +570,7 @@ mod tests {
         let dir = std::env::temp_dir().join("rustwarden-update-test");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("x.exe");
-        std::fs::write(&file, b"MZ fake program").unwrap();
+        std::fs::write(&file, if cfg!(windows) { &b"MZ fake program"[..] } else { &b"!<arch> fake package"[..] }).unwrap();
         let real = crate::sys::apps::hash_file(&file.to_string_lossy());
         assert!(verify(&file, &real).is_ok());
         assert!(verify(&file, &"0".repeat(64)).unwrap_err().contains("mismatch"));

@@ -57,6 +57,7 @@ nav:
   - Home: index.md
   - Getting started:
       - Installing and first run: getting-started/install.md
+      - Linux: getting-started/install-linux.md
       - Key ideas: getting-started/concepts.md
       - The window: getting-started/interface.md
   - Traffic: traffic.md

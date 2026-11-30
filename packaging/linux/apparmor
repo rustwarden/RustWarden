@@ -1,0 +1,51 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# The window runs as the user and is not confined: it starts the user's own tools (file dialogs, plugin programs, the
+# browser). The profile names it, and lets its web view make the user namespace its sandbox needs.
+profile rustwarden /usr/bin/rustwarden flags=(unconfined) {
+  userns,
+  include if exists <local/rustwarden>
+}
+
+# The root service, entered through its systemd unit.
+profile rustwarden-daemon flags=(attach_disconnected) {
+  include <abstractions/base>
+
+  capability net_admin,
+  capability net_raw,
+  capability sys_ptrace,
+  capability dac_read_search,
+
+  network unix,
+  network netlink,
+  network inet,
+  network inet6,
+
+  # Naming the program behind a connection: its /proc entry, read only.
+  ptrace (read) peer=**,
+  @{PROC}/ r,
+  @{PROC}/** r,
+  /sys/** r,
+  /etc/{passwd,group,nsswitch.conf} r,
+
+  signal (receive) set=(term, int, hup, kill),
+  signal (send, receive) peer=rustwarden-daemon,
+  unix peer=(label=**),
+
+  /usr/bin/rustwarden mr,
+  # Its rules are applied with nft, under this same profile.
+  /usr/sbin/nft ix,
+  /etc/nftables/** r,
+  /usr/share/iproute2/** r,
+
+  /run/rustwarden/ rw,
+  /run/rustwarden/** rwk,
+  /var/lib/rustwarden/ rw,
+  /var/lib/rustwarden/** rwk,
+  @{PROC}/sys/net/netfilter/nf_conntrack_acct rw,
+  # Programs' own files, to identify them.
+  /** r,
+
+  include if exists <local/rustwarden-daemon>
+}
