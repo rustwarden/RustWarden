@@ -176,7 +176,8 @@ impl RustWarden {
             self.update_offered = Some(rel.version.clone());
             self.dialog = Some(Dialog::Update(UpdateView::Available(rel)));
         }
-        if std::time::Instant::now() >= self.next_update_check {
+        // Only the Windows build updates itself; on Linux the package manager does.
+        if cfg!(windows) && std::time::Instant::now() >= self.next_update_check {
             self.next_update_check = std::time::Instant::now() + std::time::Duration::from_secs(6 * 3600);
             self.check_for_updates(ctx, false);
         }
@@ -1518,7 +1519,10 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Ou
 }
 
 fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
-    match page_tabs(ui, &["General", "Backup", "Updates", "Advanced"]) {
+    // Linux has no Updates page: the package manager updates RustWarden there.
+    let pages: &[&str] = if cfg!(windows) { &["General", "Backup", "Updates", "Advanced"] } else { &["General", "Backup", "Advanced"] };
+    let page = page_tabs(ui, pages);
+    match if cfg!(windows) || page < 2 { page } else { page + 1 } {
         0 => {
             group(ui, "", |c| {
                 let mut demo = s.mode == Mode::Demo;
@@ -1627,6 +1631,9 @@ fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
             });
         }
         _ => {
+            if !cfg!(windows) {
+                return;
+            }
             group(ui, "Driver", |c| {
                 c.row(
                     "App mode",
@@ -1654,9 +1661,6 @@ fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
                     }
                 }
             });
-            if !cfg!(windows) {
-                return;
-            }
             group(ui, "Windows service", |c| {
                 c.row("Service", "Lets RustWarden open as administrator without a prompt. Installing or removing it asks for administrator approval once and restarts RustWarden.", |ui| {
                     let installed = ui.data(|d| d.get_temp::<bool>(egui::Id::NULL.with("service_installed"))).unwrap_or(false);
@@ -1906,15 +1910,18 @@ fn general_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
                     crate::widgets::small_toggle(ui, &mut s.bits);
                 });
             });
-            group(ui, "Firewall list", |c| {
-                c.row(
-                    "Split \"NT Kernel & System\" by service",
-                    "Windows reports all kernel networking (file sharing, NetBIOS, discovery, HTTP.sys) as one program. This shows a row per service, told apart by port. Applies to new traffic.",
-                    |ui| {
-                        crate::widgets::small_toggle(ui, &mut s.split_kernel);
-                    },
-                );
-            });
+            // Windows files all kernel networking under one program; Linux doesn't.
+            if cfg!(windows) {
+                group(ui, "Firewall list", |c| {
+                    c.row(
+                        "Split \"NT Kernel & System\" by service",
+                        "Windows reports all kernel networking (file sharing, NetBIOS, discovery, HTTP.sys) as one program. This shows a row per service, told apart by port. Applies to new traffic.",
+                        |ui| {
+                            crate::widgets::small_toggle(ui, &mut s.split_kernel);
+                        },
+                    );
+                });
+            }
         }
         1 => {
             group(ui, "History", |c| {
@@ -2286,14 +2293,21 @@ fn firewall_section(ui: &mut Ui, s: &mut Settings, live: bool, profiles: &(Vec<S
     // Arriving from the Firewall tab's ruleset button opens the Rulesets tab.
     let flash = egui::Id::NULL.with("flash_rulesets");
     if ui.data(|d| d.get_temp::<f64>(flash).is_some() && d.get_temp::<bool>(flash.with("done")).is_none()) {
-        ui.data_mut(|d| d.insert_temp(page_tab_id(), 2_usize));
+        ui.data_mut(|d| d.insert_temp(page_tab_id(), if cfg!(windows) { 2_usize } else { 1 }));
     }
-    match page_tabs(ui, &["Blocking", "Windows components", "Rulesets", "Advanced"]) {
+    // "Windows components" blocks parts of Windows, so Linux has no such page.
+    let pages: &[&str] = if cfg!(windows) { &["Blocking", "Windows components", "Rulesets", "Advanced"] } else { &["Blocking", "Rulesets", "Advanced"] };
+    let page = page_tabs(ui, pages);
+    match if cfg!(windows) || page < 1 { page } else { page + 1 } {
         0 => {
             group(ui, "Blocking", |c| {
                 c.row(
                 "Keep Prompt blocking when RustWarden is closed",
-                "New programs have no internet until you reopen RustWarden and answer; it asks about the programs it stopped on the next start. It switches on the Windows \"Filtering Platform Connection\" failure audit so blocked attempts are logged, and switches it off again when this is turned off.",
+                if cfg!(windows) {
+                    "New programs have no internet until you reopen RustWarden and answer; it asks about the programs it stopped on the next start. It switches on the Windows \"Filtering Platform Connection\" failure audit so blocked attempts are logged, and switches it off again when this is turned off."
+                } else {
+                    "New programs have no internet until you reopen RustWarden and answer: RustWarden's service keeps blocking while the window is closed."
+                },
                 |ui| {
                     crate::widgets::small_toggle(ui, &mut s.keep_blocking_closed);
                 },
@@ -2390,7 +2404,11 @@ fn firewall_section(ui: &mut Ui, s: &mut Settings, live: bool, profiles: &(Vec<S
             group(ui, "", |c| {
                 c.row(
                     "Let RustWarden's own downloads through the firewall",
-                    "While RustWarden runs its own curl, PowerShell or speed test helper (updates, lookups, downloads), that helper is allowed online for a few minutes even if a rule blocks it. Any rule switched off is switched back on afterwards, when RustWarden closes, or by Restore firewall defaults. Needs administrator rights.",
+                    if cfg!(windows) {
+                        "While RustWarden runs its own curl, PowerShell or speed test helper (updates, lookups, downloads), that helper is allowed online for a few minutes even if a rule blocks it. Any rule switched off is switched back on afterwards, when RustWarden closes, or by Restore firewall defaults. Needs administrator rights."
+                    } else {
+                        "While RustWarden runs its own curl or speed test helper (lookups, downloads), that helper is allowed online for a few minutes even if a rule blocks it. Any rule switched off is switched back on afterwards, when RustWarden closes, or by Restore firewall defaults."
+                    },
                     |ui| crate::widgets::small_toggle(ui, &mut s.allow_helper_tools),
                 );
                 // Needs the driver itself, not just Driver mode.

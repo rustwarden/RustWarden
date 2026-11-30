@@ -271,7 +271,7 @@ impl RustWarden {
                     }
                     let btn = |x: f32| Rect::from_min_size(pos2(r.left() + cols[7] + x + 4.0, r.top() + 3.0), vec2(66.0, ROW_H - 6.0));
                     let kill_tip = if !c.killable {
-                        "Windows can only end established IPv4 connections. Block the address instead."
+                        if cfg!(windows) { "Windows can only end established IPv4 connections. Block the address instead." } else { "This connection can't be ended. Block the address instead." }
                     } else if !may_act {
                         no_admin
                     } else {

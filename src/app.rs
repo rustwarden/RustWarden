@@ -1368,7 +1368,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                 ui.close();
             }
             widgets::menu_sep(ui);
-            if row(ui, Icon::Reset, "Check for updates") {
+            if cfg!(windows) && row(ui, Icon::Reset, "Check for updates") {
                 self.check_for_updates(&ctx, true);
                 ui.close();
             }
