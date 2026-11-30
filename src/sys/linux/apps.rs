@@ -9,7 +9,20 @@ pub struct VersionInfo {
 
 /// The executable of a running process.
 pub fn pid_path(pid: u32) -> Option<String> {
-    std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.to_string_lossy().into_owned())
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| stable_path(&p.to_string_lossy()))
+}
+
+/// The path a program keeps across updates, so its history and rules do too: a snap's revision folder reads as
+/// `current`, and the mark the kernel adds once the file has been replaced is dropped.
+fn stable_path(path: &str) -> String {
+    let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+    if let Some((name, rest)) = path.strip_prefix("/snap/").and_then(|p| p.split_once('/'))
+        && let Some((revision, inside)) = rest.split_once('/')
+        && revision.trim_start_matches('x').bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("/snap/{name}/current/{inside}");
+    }
+    path.to_owned()
 }
 
 /// Every running process that has a readable executable path.
@@ -46,4 +59,17 @@ pub fn hash_file(path: &str) -> String {
 
 pub fn file_icon_rgba(_path: &str) -> Option<(Vec<u8>, usize)> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_keeps_its_path_across_updates() {
+        assert_eq!(stable_path("/snap/firefox/8763/usr/lib/firefox/firefox"), "/snap/firefox/current/usr/lib/firefox/firefox");
+        assert_eq!(stable_path("/snap/mine/x2/bin/mine (deleted)"), "/snap/mine/current/bin/mine");
+        assert_eq!(stable_path("/snap/bin/thing"), "/snap/bin/thing");
+        assert_eq!(stable_path("/usr/bin/curl (deleted)"), "/usr/bin/curl");
+    }
 }

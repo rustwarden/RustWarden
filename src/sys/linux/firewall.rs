@@ -177,7 +177,7 @@ mod tests {
         };
         ask_at::<()>(&socket, "fw.add", json!({ "rule": spec })).unwrap();
         let group: Group = ask_at(&socket, "fw.group", json!({ "group": "RustWarden" })).unwrap();
-        assert_eq!((group.rules.len(), group.rules[0].program.as_str(), group.total), (1, "/a", 5));
+        assert_eq!((group.rules.len(), group.rules[0].program.as_str(), group.total), (1, "/a", 7));
         assert_eq!(ask_at::<[bool; 3]>(&socket, "fw.default", json!({})).unwrap(), [false; 3]);
         assert!(ask_at::<()>(&socket, "fw.enable", json!({ "name": "missing", "enabled": true })).unwrap_err().contains("no firewall rule"));
         assert!(ask_at::<()>(&dir.join("nobody"), "fw.default", json!({})).unwrap_err().contains("isn't running"));

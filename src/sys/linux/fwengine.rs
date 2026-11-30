@@ -128,6 +128,9 @@ fn core_rules() -> Vec<RuleSpec> {
         // DHCP clients use raw or short-lived sockets, so these go by port alone.
         rule("DHCP", None, UDP, "67,547"),
         rule("Time", Some("/usr/lib/systemd/systemd-timesyncd"), UDP, "123"),
+        // Ubuntu keeps time with chrony, which also fetches its keys over TCP (NTS).
+        rule("Time (chrony)", Some("/usr/sbin/chronyd"), UDP, "123"),
+        rule("Time keys (chrony)", Some("/usr/sbin/chronyd"), TCP, "4460"),
     ]
 }
 
@@ -147,7 +150,13 @@ impl Store {
     /// Reads `path`. A missing file starts with the core rules; a damaged one is an error, so that it isn't overwritten.
     pub fn load(path: &Path) -> Result<Store, String> {
         let saved = match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{} is damaged ({e})", path.display()))?,
+            Ok(bytes) => {
+                let mut saved: Saved = serde_json::from_slice(&bytes).map_err(|e| format!("{} is damaged ({e})", path.display()))?;
+                // A newer version may need core rules the file was written without. Ones switched off stay as they are.
+                let missing: Vec<RuleSpec> = core_rules().into_iter().filter(|c| !saved.rules.iter().any(|r| r.name == c.name)).collect();
+                saved.rules.extend(missing);
+                saved
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved { rules: core_rules(), block_outbound: false },
             Err(e) => return Err(format!("can't read {} ({e})", path.display())),
         };
@@ -367,7 +376,7 @@ mod tests {
         let again = Store::load(&s.path).unwrap();
         assert_eq!(again.listed(|r| r.grouping == "RustWarden").len(), 1);
         let reply = s.call("fw.group", &json!({ "group": "RustWarden" })).unwrap();
-        assert_eq!((reply["rules"][0]["program"].as_str(), reply["total"].as_u64()), (Some("/a"), Some(5)));
+        assert_eq!((reply["rules"][0]["program"].as_str(), reply["total"].as_u64()), (Some("/a"), Some(7)));
         assert!(s.call("fw.restore", &json!({ "name": "Core networking: DHCP", "allow_ok": false })).is_err());
         s.call("fw.adopt", &json!({ "old": "RustWarden block out: a", "new": "b", "group": "g" })).unwrap();
         assert_eq!(s.call("fw.named", &json!({ "prefix": "b" })).unwrap()[0]["grouping"], "g");
