@@ -160,10 +160,6 @@ pub mod session;
 #[cfg(not(windows))]
 #[path = "linux/shaping.rs"]
 pub mod shaping;
-#[cfg(windows)]
-pub mod upnp;
-#[cfg(not(windows))]
-#[path = "linux/upnp.rs"]
 pub mod upnp;
 #[cfg(windows)]
 pub mod wallpaper;

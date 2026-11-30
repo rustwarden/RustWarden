@@ -12,25 +12,40 @@ pub struct Gateway {
     pub local_ip: String,
 }
 
+/// Sends the socket's multicast out of the network card that has this address.
+#[cfg(windows)]
+fn send_from(sock: &UdpSocket, ip: Ipv4Addr) {
+    use std::os::windows::io::AsRawSocket;
+    use windows::Win32::Networking::WinSock::{IP_MULTICAST_IF, IPPROTO_IP, SOCKET, setsockopt};
+    // SAFETY: the socket is open for the whole call; the option is the 4 address bytes.
+    unsafe { setsockopt(SOCKET(sock.as_raw_socket() as usize), IPPROTO_IP.0, IP_MULTICAST_IF, Some(&ip.octets())) };
+}
+
+/// Sends the socket's multicast out of the network card that has this address.
+#[cfg(not(windows))]
+fn send_from(sock: &UdpSocket, ip: Ipv4Addr) {
+    use std::os::fd::AsRawFd;
+    let address = ip.octets();
+    // SAFETY: the socket is open for the whole call; the option is the 4 address bytes.
+    unsafe { libc::setsockopt(sock.as_raw_fd(), libc::IPPROTO_IP, libc::IP_MULTICAST_IF, address.as_ptr().cast(), 4) };
+}
+
 /// Asks every local network for gateways and listens for three seconds. Blocks, so callers run it on a worker.
 /// The question goes out of each network card on its own: with a VPN on, a plain multicast leaves through the
 /// VPN and the router never hears it. The answers are ordered with the network's real router (its default gateway)
 /// first, because other things answer too (VMware's virtual networks, a second router behind the first).
 pub fn discover() -> Result<Vec<Gateway>, String> {
-    use std::os::windows::io::AsRawSocket;
-    use windows::Win32::Networking::WinSock::{IP_MULTICAST_IF, IPPROTO_IP, SOCKET, setsockopt};
     let (nets, routers) = local_networks();
     let mut socks = Vec::new();
     for ip in nets {
         let Ok(sock) = UdpSocket::bind((ip, 0)) else { continue };
         let _ = sock.set_nonblocking(true);
-        // SAFETY: the socket is open for the whole call; the option is the 4 address bytes.
-        unsafe { setsockopt(SOCKET(sock.as_raw_socket() as usize), IPPROTO_IP.0, IP_MULTICAST_IF, Some(&ip.octets())) };
+        send_from(&sock, ip);
         if sock.send_to(SEARCH.as_bytes(), "239.255.255.250:1900").is_ok() {
             socks.push((sock, ip));
         }
     }
-    // Last resort: let Windows pick the way out.
+    // Last resort: let the system pick the way out.
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
         let _ = sock.set_nonblocking(true);
         if sock.send_to(SEARCH.as_bytes(), "239.255.255.250:1900").is_ok() {
