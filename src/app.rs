@@ -452,6 +452,8 @@ pub struct RustWarden {
     pub asks: Vec<(u64, ConnectAsk)>,
     /// The prompt (viewport number) and button whose menu is open.
     pub ask_flyout: Option<(u64, crate::ui::popup::AskMenu)>,
+    /// The prompt menu just closed by a click elsewhere, and when.
+    pub(crate) ask_dismissed: Option<((u64, crate::ui::popup::AskMenu), std::time::Instant)>,
     /// Id of the Prompt prompt whose app-info panel is open.
     pub ask_info: Option<u64>,
     /// Malicious-IP banners on screen: (viewport number, warning, action awaiting confirmation).
@@ -750,6 +752,7 @@ impl RustWarden {
             popup_info: None,
             asks: Vec::new(),
             ask_flyout: None,
+            ask_dismissed: None,
             ask_info: None,
             dns: DnsState::default(),
             conns: ConnsState::default(),

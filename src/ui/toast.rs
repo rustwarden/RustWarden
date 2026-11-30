@@ -132,7 +132,41 @@ pub fn work_area(ctx: &egui::Context) -> Rect {
 /// True when a press lands in the window but outside every rect in `inside` (points).
 #[cfg(not(windows))]
 pub fn clicked_outside(ctx: &egui::Context, inside: &[Rect]) -> bool {
+    if separate_windows() {
+        // The menu is a window: losing the keyboard says something else was clicked, in any application. A press in the
+        // main window counts too, in case the menu never had it.
+        return MENU_LEFT.swap(false, Ordering::Relaxed) || ctx.input(|i| i.pointer.any_pressed());
+    }
     ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !inside.iter().any(|r| r.contains(p))))
+}
+
+/// Set when the open menu window loses the keyboard.
+#[cfg(not(windows))]
+static MENU_LEFT: AtomicBool = AtomicBool::new(false);
+
+/// What a menu window's last frame saw: which menu, when, and whether it had the keyboard.
+#[cfg(not(windows))]
+type MenuFocus = (ViewportId, std::time::Instant, bool);
+
+/// Whether the menu `id` has just lost the keyboard. An old sighting is of an earlier opening, not of this one.
+#[cfg(not(windows))]
+fn focus_lost(before: Option<MenuFocus>, id: ViewportId, now: std::time::Instant, focused: bool) -> bool {
+    !focused && before.is_some_and(|(was, at, had)| was == id && had && now.duration_since(at) < std::time::Duration::from_millis(600))
+}
+
+#[cfg(not(windows))]
+fn watch_menu_focus(ui: &Ui, id: ViewportId) {
+    static LAST: std::sync::Mutex<Option<MenuFocus>> = std::sync::Mutex::new(None);
+    if !separate_windows() {
+        return;
+    }
+    let (now, focused) = (std::time::Instant::now(), ui.input(|i| i.focused));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if focus_lost(*last, id, now, focused) {
+        MENU_LEFT.store(true, Ordering::Relaxed);
+        ui.ctx().request_repaint_of(ViewportId::ROOT);
+    }
+    *last = Some((id, now, focused));
 }
 
 /// Same as above on Windows.
@@ -178,6 +212,42 @@ fn placed_title(title: &str, work: Rect, card: Rect) -> String {
     format!("{title}|{}{} {},{}", if bottom { 'B' } else { 'T' }, if right { 'R' } else { 'L' }, side.round() as i32, edge.round() as i32)
 }
 
+/// How long a new popup window keeps re-stating its place, and how often it changes how it says it (milliseconds).
+#[cfg(not(windows))]
+const SETTLE_MS: u128 = 1500;
+#[cfg(not(windows))]
+const SETTLE_STEP_MS: u128 = 100;
+/// How long a new popup window stays a single point, so that nobody sees it where the desktop first puts it.
+#[cfg(not(windows))]
+const ARRIVE_MS: u128 = 450;
+
+/// The size a popup window has `age` milliseconds after it appeared: a point until it has been moved into place.
+#[cfg(not(windows))]
+fn arriving_size(age: u128, size: egui::Vec2) -> egui::Vec2 {
+    if age < ARRIVE_MS { egui::vec2(1.0, 1.0) } else { size }
+}
+
+/// The point by which a popup's stated position is off, `age` milliseconds after it appeared. The desktop places a new
+/// window itself, possibly after RustWarden's extension has moved it; a changed title makes the extension move it
+/// again. It ends exact.
+#[cfg(not(windows))]
+fn settle_nudge(age: u128) -> f32 {
+    if age < SETTLE_MS && (age / SETTLE_STEP_MS) % 2 == 1 { 1.0 } else { 0.0 }
+}
+
+/// How long the popup `id` has been on screen, in milliseconds. One not asked about for a while counts as new again.
+#[cfg(not(windows))]
+fn shown_for(id: ViewportId) -> u128 {
+    type Seen = std::collections::HashMap<ViewportId, (std::time::Instant, std::time::Instant)>;
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Seen>> = std::sync::LazyLock::new(Default::default);
+    let now = std::time::Instant::now();
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.retain(|_, (_, last)| now.duration_since(*last) < std::time::Duration::from_millis(600));
+    let entry = seen.entry(id).or_insert((now, now));
+    entry.1 = now;
+    now.duration_since(entry.0).as_millis()
+}
+
 /// A popup card at `pos`: a window the desktop places, else a layer over the main window.
 #[cfg(not(windows))]
 pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, pos: egui::Pos2, add: impl Fn(&mut Ui) + Send + Sync + 'static) {
@@ -185,9 +255,22 @@ pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, 
         // The desktop measures in its own pixels, which RustWarden's UI scale doesn't change.
         let zoom = ctx.zoom_factor();
         let scaled = |r: Rect| Rect::from_min_max((r.min.to_vec2() * zoom).to_pos2(), (r.max.to_vec2() * zoom).to_pos2());
-        let title = placed_title(title, scaled(work_area(ctx)), scaled(Rect::from_min_size(pos, size)));
-        let window = window_builder(&title, size, pos).with_app_id(crate::APP_ID).with_min_inner_size(size);
-        ctx.show_viewport_deferred(id, window, move |ui, _class| add(ui));
+        let age = shown_for(id);
+        // Frames while it settles, then often enough that it isn't taken for a new one.
+        ctx.request_repaint_after(std::time::Duration::from_millis(if age < SETTLE_MS + SETTLE_STEP_MS { 50 } else { 250 }));
+        let card = scaled(Rect::from_min_size(pos, size)).translate(egui::vec2(settle_nudge(age), 0.0));
+        let title = placed_title(title, scaled(work_area(ctx)), card);
+        // Placed by the corner it hangs from, the point is already where the full window will be anchored when it grows.
+        // Resizable so that it can grow; without a frame there is nothing to resize it by.
+        let shown = arriving_size(age, size);
+        let window = window_builder(&title, shown, pos).with_app_id(crate::APP_ID).with_min_inner_size(shown).with_resizable(true);
+        let arrived = shown == size;
+        ctx.show_viewport_deferred(id, window, move |ui, _class| {
+            if arrived {
+                add(ui);
+            }
+        });
+        ctx.request_repaint_of(id);
         return;
     }
     if !DRAW_CARDS.load(Ordering::Relaxed) {
@@ -457,6 +540,8 @@ pub fn flyout(ctx: &egui::Context, key: u64, anchor: Rect, work: Rect, rows: Vec
     let pos = flyout_pos(anchor, work, size);
     let vid = ViewportId::from_hash_of(("flyout", key));
     card(ctx, vid, FLYOUT_TITLE, size, pos, move |ui| {
+        #[cfg(not(windows))]
+        watch_menu_focus(ui, vid);
         let r = chrome(ui);
         for (i, row) in rows.iter().enumerate() {
             let line = Rect::from_min_size(r.min + vec2(FLY_PAD, FLY_PAD + i as f32 * ROW_H), vec2(FLY_W - FLY_PAD * 2.0, ROW_H));
@@ -492,6 +577,34 @@ mod tests {
     fn work() -> Rect {
         // 1920x1080 with a 48px taskbar at the bottom
         Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1032.0))
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_menu_closes_only_when_it_gives_up_the_keyboard() {
+        let (a, b) = (ViewportId::from_hash_of("a"), ViewportId::from_hash_of("b"));
+        let then = std::time::Instant::now();
+        let soon = then + std::time::Duration::from_millis(100);
+        assert!(focus_lost(Some((a, then, true)), a, soon, false));
+        assert!(!focus_lost(Some((a, then, false)), a, soon, false), "never had it");
+        assert!(!focus_lost(Some((a, then, true)), a, soon, true));
+        assert!(!focus_lost(Some((b, then, true)), a, soon, false), "another menu's");
+        assert!(!focus_lost(Some((a, then, true)), a, then + std::time::Duration::from_secs(5), false), "an earlier opening");
+        assert!(!focus_lost(None, a, soon, false));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_new_popup_restates_its_place_and_ends_exact() {
+        assert_eq!([0, 100, 200, 300].map(settle_nudge), [0.0, 1.0, 0.0, 1.0]);
+        let full = egui::vec2(400.0, 200.0);
+        assert_eq!((arriving_size(0, full), arriving_size(ARRIVE_MS, full)), (egui::vec2(1.0, 1.0), full));
+        const { assert!(ARRIVE_MS < SETTLE_MS, "still re-stating its place as it grows") };
+        assert_eq!((settle_nudge(SETTLE_MS), settle_nudge(60_000)), (0.0, 0.0));
+        let id = ViewportId::from_hash_of("settle test");
+        assert!(shown_for(id) < 50);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(shown_for(id) >= 60, "the same popup keeps its age");
     }
 
     #[cfg(not(windows))]

@@ -32,19 +32,24 @@ export default class RustWardenPopups extends Extension {
             return;
         const place = () => this._place(window);
         // The application id and title can arrive after the window does, and the size only once it has drawn.
-        this._windows.set(window, [
-            window.connect('notify::wm-class', place),
-            window.connect('notify::title', place),
-            window.connect('size-changed', place),
-            window.connect('shown', place),
-            window.connect('unmanaged', () => this._forget(window)),
-        ]);
+        const signals = [
+            [window, window.connect('notify::wm-class', place)],
+            [window, window.connect('notify::title', place)],
+            [window, window.connect('size-changed', place)],
+            [window, window.connect('shown', place)],
+            [window, window.connect('unmanaged', () => this._forget(window))],
+        ];
+        // GNOME places a new window itself; once it has drawn, ours is the last word.
+        const actor = window.get_compositor_private();
+        if (actor)
+            signals.push([actor, actor.connect('first-frame', place)]);
+        this._windows.set(window, signals);
         place();
     }
 
     _forget(window) {
-        for (const id of this._windows.get(window) ?? [])
-            window.disconnect(id);
+        for (const [source, id] of this._windows.get(window) ?? [])
+            source.disconnect(id);
         this._windows.delete(window);
     }
 

@@ -368,7 +368,11 @@ impl RustWarden {
             ask.local = !ask.local;
         }
         if let Some(open) = toggled {
-            self.ask_flyout = if self.ask_flyout == Some(open) { None } else { Some(open) };
+            // Pressing a menu's own arrow can close it (the press leaves the menu) just before the click arrives.
+            if !self.ask_dismissed.is_some_and(|(menu, at)| menu == open && at.elapsed() < Duration::from_millis(600)) {
+                self.ask_flyout = if self.ask_flyout == Some(open) { None } else { Some(open) };
+            }
+            self.ask_dismissed = None;
         }
         if let Some((id, menu, row)) = picked
             && let Some((_, ask)) = self.asks.iter().find(|(i, _)| *i == id)
@@ -511,7 +515,7 @@ impl RustWarden {
         }
         // The popups never have focus, so a click elsewhere is found by reading the mouse.
         if self.ask_flyout.is_some() && toast::clicked_outside(ctx, &hit_zones) {
-            self.ask_flyout = None;
+            self.ask_dismissed = self.ask_flyout.take().map(|menu| (menu, std::time::Instant::now()));
         }
         if let (Some(id), Some(anchor)) = (self.ask_info, info_at)
             && let Some((_, ask)) = self.asks.iter().find(|(i, _)| *i == id)
