@@ -17,7 +17,7 @@ pub const TCP: u8 = 6;
 pub const UDP: u8 = 17;
 
 /// RustWarden's nftables table (family and name): deleting it removes everything RustWarden added.
-const TABLE: &str = "inet rustwarden";
+pub const TABLE: &str = "inet rustwarden";
 const NFT: &str = "/usr/sbin/nft";
 const ACCT: &str = "/proc/sys/net/netfilter/nf_conntrack_acct";
 /// What `nf_conntrack_acct` was before [`enable`], kept on disk so a daemon that crashed still gets it back.
@@ -332,7 +332,7 @@ impl Tracker {
     }
 }
 
-fn nft(script: &str) -> Result<(), String> {
+pub fn nft(script: &str) -> Result<(), String> {
     let mut child = std::process::Command::new(NFT).args(["-f", "-"]).stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| format!("can't run {NFT} ({e})"))?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(script.as_bytes()).map_err(|e| format!("can't write to nft ({e})"))?;

@@ -167,6 +167,9 @@ pub fn handle(method: &str, _params: &Value) -> Result<Value, String> {
     }
 }
 
+/// Requests that change the rules.
+const FIREWALL_CHANGES: &[&str] = &["fw.add", "fw.remove", "fw.enable", "fw.restore", "fw.adopt", "fw.set_default"];
+
 /// The rules, shared by the requests that edit them and the thread that applies them to new connections.
 #[derive(Clone)]
 struct Firewall {
@@ -177,7 +180,11 @@ impl Firewall {
     fn call(&self, method: &str, params: &Value) -> Result<Value, String> {
         let mut rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
         let store = rules.as_mut().map_err(|e| e.clone())?;
-        store.call(method, params)
+        let reply = store.call(method, params)?;
+        if FIREWALL_CHANGES.contains(&method) {
+            conntrack::nft(&store.nft_script(conntrack::TABLE)).map_err(|e| format!("The rule is saved but couldn't be fully applied: {e}"))?;
+        }
+        Ok(reply)
     }
 
     /// Gives every queued connection its verdict, reporting the refused outgoing ones. Ends only on failure.
@@ -214,6 +221,7 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
         let queue = Queue::bind()?;
         // Every new connection is looked at, with or without rules: that is when its program can still be named.
         conntrack::set_filtering(true)?;
+        conntrack::nft(&store.nft_script(conntrack::TABLE))?;
         Ok((store, queue))
     });
     match ready {

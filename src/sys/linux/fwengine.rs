@@ -87,10 +87,54 @@ fn matches(r: &RuleSpec, c: &Conn) -> bool {
         && r.interfaces.as_ref().is_none_or(|list| c.interface.is_some_and(|i| list.iter().any(|l| l == i)))
 }
 
+/// The name of the VPN kill switch's rules (`live::guard::KILL_PREFIX`).
+const KILL_PREFIX: &str = "RustWarden guard vpn kill ";
+/// The mark `wg-quick` puts on a WireGuard tunnel's own packets, which the kill switch must let out.
+const WIREGUARD_MARK: u32 = 51820;
+
+/// The `nft` match for one rule's addresses in one family: `None` when it names addresses but none of this family.
+fn nft_addresses(list: Option<&str>, width: u32, side: &str) -> Option<String> {
+    let Some(items) = items(list) else { return Some(String::new()) };
+    let show = |n: u128| if width == 32 { std::net::Ipv4Addr::from(n as u32).to_string() } else { std::net::Ipv6Addr::from(n).to_string() };
+    let set: Vec<String> = items.filter_map(address_range).filter(|r| r.2 == width).map(|(a, b, _)| if a == b { show(a) } else { format!("{}-{}", show(a), show(b)) }).collect();
+    (!set.is_empty()).then(|| format!("{} {side} {{ {} }} ", if width == 32 { "ip" } else { "ip6" }, set.join(", ")))
+}
+
+/// A block rule that names no program as `nft` rules, which judge every packet and so stop open connections too.
+fn nft_drops(table: &str, r: &RuleSpec) -> String {
+    let (chain, device, address, remote_port, local_port) = if r.outbound { ("static_out", "oifname", "daddr", "dport", "sport") } else { ("static_in", "iifname", "saddr", "sport", "dport") };
+    let mut matching = String::new();
+    if let Some(list) = &r.interfaces {
+        if list.is_empty() {
+            return String::new();
+        }
+        matching += &format!("{device} {{ {} }} ", list.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", "));
+    }
+    let ports = [(&r.remote_ports, remote_port), (&r.local_ports, local_port)];
+    match r.protocol {
+        Some(p) => matching += &format!("meta l4proto {p} "),
+        None if ports.iter().any(|p| items(p.0.as_deref()).is_some()) => matching += "meta l4proto { 6, 17 } ",
+        None => {}
+    }
+    for (list, side) in ports {
+        if let Some(list) = items(list.as_deref()) {
+            matching += &format!("th {side} {{ {} }} ", list.collect::<Vec<_>>().join(", "));
+        }
+    }
+    if items(r.remote_addrs.as_deref()).is_none() {
+        return format!("add rule {table} {chain} {matching}drop\n");
+    }
+    [32, 128].into_iter().filter_map(|w| nft_addresses(r.remote_addrs.as_deref(), w, address)).map(|a| format!("add rule {table} {chain} {matching}{a}drop\n")).collect()
+}
+
 /// Refuses a rule that could never match as written, rather than accepting a block that blocks nothing.
 fn check(r: &RuleSpec) -> Result<(), String> {
     if r.name.trim().is_empty() {
         return Err("A firewall rule needs a name".into());
+    }
+    // Adapter names go into the nftables script; the kernel allows none of these in one anyway.
+    if let Some(bad) = r.interfaces.iter().flatten().find(|i| i.is_empty() || i.len() > 15 || i.contains(|c: char| c == '"' || c == '\\' || c.is_whitespace() || c.is_control())) {
+        return Err(format!("'{bad}' isn't a network adapter's name"));
     }
     for list in [&r.local_ports, &r.remote_ports] {
         if let Some(bad) = items(list.as_deref()).and_then(|mut i| i.find(|i| port_range(i).is_none())) {
@@ -189,6 +233,27 @@ impl Store {
             allowed = true;
         }
         allowed || !c.outbound || !self.saved.block_outbound
+    }
+
+    /// The `nft` script that puts the enabled program-less block rules in `table`, replacing what was there.
+    pub fn nft_script(&self, table: &str) -> String {
+        let mut script: String = [("static_in", "input"), ("static_out", "output")]
+            .iter()
+            .map(|(chain, hook)| format!("table {table} {{\n  chain {chain} {{\n    type filter hook {hook} priority -5; policy accept;\n  }}\n}}\nflush chain {table} {chain}\n"))
+            .collect();
+        let blocks: Vec<&RuleSpec> = self.saved.rules.iter().filter(|r| r.enabled && r.block && r.program.is_none() && r.service.as_deref().is_none_or(str::is_empty)).collect();
+        if blocks.is_empty() {
+            return script;
+        }
+        script += &format!("add rule {table} static_in iifname \"lo\" accept\nadd rule {table} static_out oifname \"lo\" accept\n");
+        // The kill switch's blocks come last, after the tunnel's own packets have been let past them.
+        let (kill, other): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|r| r.name.starts_with(KILL_PREFIX));
+        script.extend(other.iter().map(|r| nft_drops(table, r)));
+        if !kill.is_empty() {
+            script += &format!("add rule {table} static_out meta mark {WIREGUARD_MARK} accept\n");
+            script.extend(kill.iter().map(|r| nft_drops(table, r)));
+        }
+        script
     }
 
     fn listed(&self, keep: impl Fn(&RuleSpec) -> bool) -> Vec<Rule> {
@@ -367,6 +432,29 @@ mod tests {
             assert!(add(&mut s, bad.clone()).is_err(), "{bad}");
         }
         assert!(s.listed(|r| r.block).is_empty());
+    }
+
+    #[test]
+    fn program_less_blocks_become_packet_rules() {
+        let mut s = store("nft");
+        assert!(!s.nft_script("inet t").contains("add rule"));
+        add(&mut s, json!({ "name": "RustWarden guard vpn kill 1", "remote_addrs": "1.0.0.0-9.255.255.255,2001:db8::/32", "interfaces": ["ens33"] })).unwrap();
+        add(&mut s, json!({ "name": "doh", "protocol": 6, "remote_ports": "443,853", "remote_addrs": "1.1.1.1" })).unwrap();
+        add(&mut s, json!({ "name": "one program", "program": "/a" })).unwrap();
+        let script = s.nft_script("inet t");
+        let lines: Vec<&str> = script.lines().filter(|l| l.starts_with("add rule")).collect();
+        assert_eq!(
+            lines,
+            [
+                "add rule inet t static_in iifname \"lo\" accept",
+                "add rule inet t static_out oifname \"lo\" accept",
+                "add rule inet t static_out meta l4proto 6 th dport { 443, 853 } ip daddr { 1.1.1.1 } drop",
+                "add rule inet t static_out meta mark 51820 accept",
+                "add rule inet t static_out oifname { \"ens33\" } ip daddr { 1.0.0.0-9.255.255.255 } drop",
+                "add rule inet t static_out oifname { \"ens33\" } ip6 daddr { 2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff } drop",
+            ]
+        );
+        assert!(add(&mut s, json!({ "interfaces": ["a\" accept"] })).is_err());
     }
 
     #[test]
