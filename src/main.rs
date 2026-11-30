@@ -172,7 +172,9 @@ fn main() -> eframe::Result {
         viewport = viewport.with_inner_size([size[0].max(1160.0), size[1].max(640.0)]).with_position(pos);
     }
     let options = eframe::NativeOptions { viewport, centered: saved.is_none(), ..Default::default() };
-    eframe::run_native("RustWarden", options, Box::new(|cc| Ok(Box::new(app::RustWarden::new(cc)))))
+    let result = eframe::run_native("RustWarden", options, Box::new(|cc| Ok(Box::new(app::RustWarden::new(cc)))));
+    sys::finish_restart();
+    result
 }
 
 #[cfg(test)]

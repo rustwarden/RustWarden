@@ -1,16 +1,17 @@
 //! Linux base helpers for `sys` (the counterpart of `win_base.rs`).
 
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 /// A system tool by its bare name (Linux resolves it through PATH; privileged code should use [`tool_path`]).
 pub fn tool(name: &str) -> std::process::Command {
     std::process::Command::new(name)
 }
 
-/// Whether this process runs as root.
 /// The window never restarts itself as root: the daemon does the privileged work, so nothing offers it.
 pub const CAN_ELEVATE: bool = false;
 
+/// Whether this process runs as root.
 pub fn is_elevated() -> bool {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() == 0 }
@@ -30,10 +31,31 @@ pub fn restart_elevated() -> Result<(), String> {
     Err("Restarting with administrator rights isn't supported on Linux yet".into())
 }
 
-/// Starts a fresh copy of this program.
+/// The program to become once the window has closed, when a restart was asked for.
+static RESTART: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Asks for a restart, which [`finish_restart`] carries out after the window closes. A copy started alongside would
+/// be killed with this process when it runs as a systemd unit.
 pub fn restart_app() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(exe).arg("--elevated").spawn().map(|_| ()).map_err(|e| format!("Couldn't restart: {e}"))
+    if !exe.exists() {
+        return Err("Couldn't restart: the program file has been moved or replaced".into());
+    }
+    *RESTART.lock().unwrap_or_else(|e| e.into_inner()) = Some(exe);
+    Ok(())
+}
+
+fn take_restart() -> Option<PathBuf> {
+    RESTART.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Replaces this process with a fresh copy of the program if a restart was asked for. Call last.
+pub fn finish_restart() {
+    if let Some(exe) = take_restart() {
+        // `exec` only returns when it failed.
+        let error = std::os::unix::process::CommandExt::exec(std::process::Command::new(exe).arg("--elevated"));
+        eprintln!("Couldn't restart: {error}");
+    }
 }
 
 /// Started by the daemon hand-off (`--elevated`).
@@ -71,4 +93,17 @@ pub fn open_dialog(_title: &str, _kind: &str, _ext: &str) -> Option<PathBuf> {
 
 pub fn save_dialog(_title: &str, _default_name: &str, _kind: &str, _ext: &str) -> Option<PathBuf> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_waits_for_the_window_to_close() {
+        assert!(take_restart().is_none());
+        restart_app().unwrap();
+        assert_eq!(take_restart(), Some(std::env::current_exe().unwrap()));
+        assert!(take_restart().is_none(), "carried out once");
+    }
 }

@@ -82,6 +82,9 @@ pub fn restart_elevated() -> Result<(), String> {
     runas_self(true)
 }
 
+/// Nothing to do: [`restart_app`] has already started the new copy.
+pub fn finish_restart() {}
+
 /// Starts a fresh copy of this program at the same privilege (service if installed, else a direct spawn,
 /// with no UAC prompt). The caller then closes the window; `--elevated` makes the new copy wait for this one to exit.
 pub fn restart_app() -> Result<(), String> {
