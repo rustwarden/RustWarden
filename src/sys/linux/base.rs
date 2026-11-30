@@ -87,12 +87,14 @@ pub fn home_region() -> Option<[u8; 2]> {
     crate::countries::parse_a2(region)
 }
 
-pub fn open_dialog(_title: &str, _kind: &str, _ext: &str) -> Option<PathBuf> {
-    None
+/// Asks which `*.ext` file to open. Waits for the answer.
+pub fn open_dialog(title: &str, kind: &str, ext: &str) -> Option<PathBuf> {
+    super::filedialog::open(title, &[(kind, &format!("*.{ext}"))])
 }
 
-pub fn save_dialog(_title: &str, _default_name: &str, _kind: &str, _ext: &str) -> Option<PathBuf> {
-    None
+/// Asks where to save. Waits for the answer.
+pub fn save_dialog(title: &str, default_name: &str, kind: &str, ext: &str) -> Option<PathBuf> {
+    super::filedialog::save(title, default_name, kind, ext)
 }
 
 #[cfg(test)]
