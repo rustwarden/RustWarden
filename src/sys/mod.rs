@@ -128,6 +128,10 @@ pub mod picker;
 #[cfg(not(windows))]
 #[path = "linux/picker.rs"]
 pub mod picker;
+/// Linux only: whether the desktop places popup windows.
+#[cfg(not(windows))]
+#[path = "linux/popups.rs"]
+pub mod popups;
 #[cfg(windows)]
 pub mod proc;
 #[cfg(not(windows))]

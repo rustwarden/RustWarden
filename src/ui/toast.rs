@@ -95,10 +95,22 @@ pub fn age(key: u64) -> f32 {
     born.get_or_insert_with(HashMap::new).entry(key).or_insert_with(Instant::now).elapsed().as_secs_f32()
 }
 
-/// The area popups may use: the main window below its header, in points. Wayland doesn't let a window place itself, so
-/// they are layers inside it.
+/// Whether popups are windows of their own: always on Windows; on Linux when the desktop will place them (RustWarden's
+/// GNOME extension). Otherwise they are layers of the main window.
+pub fn separate_windows() -> bool {
+    #[cfg(windows)]
+    return true;
+    #[cfg(not(windows))]
+    return crate::sys::popups::placed_by_shell();
+}
+
+/// The area popups may use, in points. As separate windows, the screen: only distances from its edges are passed on.
+/// As layers, the main window below its header.
 #[cfg(not(windows))]
 pub fn work_area(ctx: &egui::Context) -> Rect {
+    if separate_windows() {
+        return Rect::from_min_size(pos2(0.0, 0.0), super::popup::screen_size(ctx));
+    }
     let r = ctx.content_rect();
     Rect::from_min_max(pos2(r.left(), (r.top() + 64.0).min(r.bottom())), r.max)
 }
@@ -157,9 +169,29 @@ pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, 
     ctx.show_viewport_deferred(id, window_builder(title, size, pos), move |ui, _class| add(ui));
 }
 
-/// A popup card at `pos`: a layer over the main window.
+/// The title that tells the desktop where a popup window at `card` in `work` belongs: the nearest corner and the
+/// distances from its side and its edge ("...|TR 12,76").
 #[cfg(not(windows))]
-pub fn card(ctx: &egui::Context, id: ViewportId, _title: &str, size: egui::Vec2, pos: egui::Pos2, add: impl Fn(&mut Ui) + Send + Sync + 'static) {
+fn placed_title(title: &str, work: Rect, card: Rect) -> String {
+    let right = card.center().x > work.center().x;
+    let bottom = card.center().y > work.center().y;
+    let side = if right { work.right() - card.right() } else { card.left() - work.left() };
+    let edge = if bottom { work.bottom() - card.bottom() } else { card.top() - work.top() };
+    format!("{title}|{}{} {},{}", if bottom { 'B' } else { 'T' }, if right { 'R' } else { 'L' }, side.round() as i32, edge.round() as i32)
+}
+
+/// A popup card at `pos`: a window the desktop places, else a layer over the main window.
+#[cfg(not(windows))]
+pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, pos: egui::Pos2, add: impl Fn(&mut Ui) + Send + Sync + 'static) {
+    if separate_windows() {
+        // The desktop measures in its own pixels, which RustWarden's UI scale doesn't change.
+        let zoom = ctx.zoom_factor();
+        let scaled = |r: Rect| Rect::from_min_max((r.min.to_vec2() * zoom).to_pos2(), (r.max.to_vec2() * zoom).to_pos2());
+        let title = placed_title(title, scaled(work_area(ctx)), scaled(Rect::from_min_size(pos, size)));
+        let window = window_builder(&title, size, pos).with_app_id(crate::APP_ID).with_min_inner_size(size);
+        ctx.show_viewport_deferred(id, window, move |ui, _class| add(ui));
+        return;
+    }
     if !DRAW_CARDS.load(Ordering::Relaxed) {
         return;
     }
@@ -462,6 +494,16 @@ mod tests {
     fn work() -> Rect {
         // 1920x1080 with a 48px taskbar at the bottom
         Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1032.0))
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_popups_title_says_which_corner_it_hangs_from() {
+        let work = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0));
+        let at = |x, y| placed_title("RustWarden alert", work, Rect::from_min_size(pos2(x, y), vec2(400.0, 200.0)));
+        assert_eq!(at(588.0, 12.0), "RustWarden alert|TR 12,12");
+        assert_eq!(at(12.0, 588.0), "RustWarden alert|BL 12,12");
+        assert_eq!(at(620.0, 224.0), "RustWarden alert|TR -20,224", "sliding in from past the edge");
     }
 
     #[test]

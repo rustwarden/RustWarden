@@ -716,7 +716,8 @@ impl crate::app::RustWarden {
     /// Linux: while the window isn't being looked at, each new popup is also a desktop notification, which the desktop
     /// places and stacks. A prompt's can be answered from there.
     pub(crate) fn notify_popups(&mut self, ctx: &egui::Context) {
-        if self.window_visible && ctx.input(|i| i.focused) {
+        // Nothing to send when the popups themselves are on screen, or the window showing them is being looked at.
+        if crate::ui::toast::separate_windows() || (self.window_visible && ctx.input(|i| i.focused)) {
             return;
         }
         for (id, ask) in &self.asks {

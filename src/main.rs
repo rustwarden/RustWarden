@@ -61,7 +61,7 @@ fn saved_window() -> Option<([f32; 2], [f32; 2])> {
 
 /// The window's application id. Wayland desktops take the dock's name and icon from the desktop entry of the same
 /// name (`assets/linux/rustwarden.desktop`), not from the window.
-const APP_ID: &str = "rustwarden";
+pub(crate) const APP_ID: &str = "rustwarden";
 
 #[cfg(windows)]
 fn saved_window() -> Option<([f32; 2], [f32; 2])> {

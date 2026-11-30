@@ -1914,7 +1914,7 @@ impl eframe::App for RustWarden {
         #[cfg(not(windows))]
         self.notify_popups(ctx);
         // eframe skips the frame (and so creating the popup windows) while the main window is covered, minimised or hidden.
-        if cfg!(windows) && !(self.asks.is_empty() && self.threats.is_empty() && self.popups.is_empty()) && ctx.input(|i| i.viewport().visible()) == Some(false) {
+        if crate::ui::toast::separate_windows() && !(self.asks.is_empty() && self.threats.is_empty() && self.popups.is_empty()) && ctx.input(|i| i.viewport().visible()) == Some(false) {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         // The cards slide and fade in; the Info panels and menus that open from them just appear.
@@ -2040,7 +2040,7 @@ impl eframe::App for RustWarden {
         self.show_tray_menu(&ctx);
         // Linux popups are layers of this window, drawn last so they sit on top.
         #[cfg(not(windows))]
-        {
+        if !crate::ui::toast::separate_windows() {
             crate::ui::toast::DRAW_CARDS.store(true, std::sync::atomic::Ordering::Relaxed);
             self.show_asks(&ctx);
             self.show_threats(&ctx);
