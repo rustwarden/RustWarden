@@ -241,7 +241,7 @@ fn expand(pattern: &str) -> Vec<String> {
 /// ones, with the index of its group in [`GROUPS`].
 pub fn resolve(own_exe: &str) -> Vec<(usize, String)> {
     let win = crate::settings::windows_dir();
-    let pf = crate::settings::known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles).unwrap_or_else(|| r"C:\Program Files".into());
+    let pf = crate::settings::program_files();
     let mut out: Vec<(usize, String)> = Vec::new();
     for (gi, pattern) in GROUPS.iter().enumerate().flat_map(|(gi, g)| g.targets.iter().flat_map(|t| t.files).map(move |f| (gi, f))) {
         let pattern = pattern.replace("{win}", &win).replace("{pf}", &pf);

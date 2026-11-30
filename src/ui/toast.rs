@@ -95,6 +95,13 @@ pub fn age(key: u64) -> f32 {
 
 /// The area notifications may use: the primary monitor without the taskbar, in points. Without an answer from
 /// Windows, the screen less a bottom taskbar's worth.
+#[cfg(not(windows))]
+pub fn work_area(ctx: &egui::Context) -> Rect {
+    Rect::from_min_size(pos2(0.0, 0.0), super::popup::screen_size(ctx) - vec2(0.0, 48.0))
+}
+
+/// The area notifications may use (Windows: asked of the shell).
+#[cfg(windows)]
 pub fn work_area(ctx: &egui::Context) -> Rect {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
@@ -111,6 +118,14 @@ pub fn work_area(ctx: &egui::Context) -> Rect {
 
 /// True once per left-button press that lands outside every rect in `inside` (points). The windows here are
 /// never active, so they can't be told about clicks elsewhere; this reads the mouse directly.
+#[cfg(not(windows))]
+pub fn clicked_outside(_ctx: &egui::Context, _inside: &[Rect]) -> bool {
+    // Wayland clients can't read the pointer outside their own windows.
+    false
+}
+
+/// Same as above on Windows.
+#[cfg(windows)]
 pub fn clicked_outside(ctx: &egui::Context, inside: &[Rect]) -> bool {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};

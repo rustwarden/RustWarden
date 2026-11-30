@@ -34,9 +34,14 @@ Rules:
 # Project rules
 
 - Every new feature must work in Demo mode as well as Live mode. MockBackend in src/demo.rs mirrors LiveBackend (src/live/mod.rs) behind the Backend trait in src/data.rs, so add the feature to both.
+- Windows and Linux (Ubuntu/Debian, Wayland) always have feature parity. A feature made for one platform must also work on the other, or be hidden there: gate it in the UI and in Settings so a platform that can't run it never shows a control, alert or setting for it (as Driver mode controls are hidden unless supported). Never ship a button that fails with "not supported". When a feature can't be done on the other platform yet, hide it and record the gap in the porting notes.
+- Both platforms build together and release together. The release workflows build and test Windows and Linux (.exe and .deb) in one run; if either build or test fails, no release is published for either. Keep both compiling at every commit: check the Windows target as well as Linux before committing.
+- Platform code lives behind `#[cfg(windows)]` / `#[cfg(not(windows))]`. Each module in `src/sys/` has a Windows implementation and a Linux one in `src/sys/linux/` with the same public API, so the code above `sys/` stays platform-neutral. Do not use the `windows` crate outside the Windows implementations.
+- Linux splits privileges: a root daemon does the privileged work (firewall, capture, accounting) and the unprivileged window talks to it. Both ship in the one `.deb`, which must install with `apt install ./file.deb` on Ubuntu. Wayland is required; do not rely on X11-only behaviour such as absolute window positioning or reading the global cursor.
+- VPN adapters (PIA, WireGuard, OpenVPN, Tailscale and similar) must be detected on both platforms so tunnel traffic is not counted twice, and the VPN features (kill switch, DNS leak check, P2P guard) work on both.
 - Never block the UI thread; use background workers.
 - Anything that creates firewall rules or QoS policies must tag them as owned by RustWarden and be reversible and removable in bulk.
-- Secrets, tokens and webhook URLs are stored with DPAPI (src/sys/dpapi.rs).
+- Secrets, tokens and webhook URLs are stored with DPAPI on Windows (src/sys/dpapi.rs) and the equivalent per-user protection on Linux (src/sys/linux/dpapi.rs).
 - Local-first: no outbound network calls for a feature unless the user has enabled it. New network-using features are off by default.
 - Add unit tests for new logic, and run `cargo fmt`, `cargo clippy` and `cargo test` before committing.
 - If a prompt asks you to research feasibility first and the result is not viable, stop and ask before implementing an alternative. Do not commit half-working features.

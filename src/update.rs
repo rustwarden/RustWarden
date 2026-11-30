@@ -254,6 +254,16 @@ fn signed_version(text: &str) -> Option<&str> {
 
 /// The release's checksum file must carry a valid ECDSA P-256 (SHA-256) signature from the release key,
 /// checked by Windows CNG. `sig` is the DER form `openssl dgst -sha256 -sign` writes.
+#[cfg(not(windows))]
+fn check_signature(key: &[u8; 65], signed: &[u8], sig: &[u8]) -> Result<(), String> {
+    use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
+    let bad = || "The release's signature is not valid. Nothing was installed.".to_owned();
+    let key = VerifyingKey::from_sec1_bytes(key).map_err(|_| bad())?;
+    let sig = Signature::from_der(sig).map_err(|_| bad())?;
+    key.verify(signed, &sig).map_err(|_| bad())
+}
+
+#[cfg(windows)]
 fn check_signature(key: &[u8; 65], signed: &[u8], sig: &[u8]) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     use windows::Win32::Security::Cryptography::{
@@ -280,6 +290,7 @@ fn check_signature(key: &[u8; 65], signed: &[u8], sig: &[u8]) -> Result<(), Stri
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// `SEQUENCE { INTEGER r, INTEGER s }` to the 64-byte r||s form CNG wants.
 fn der_to_raw(der: &[u8]) -> Option<[u8; 64]> {
     fn int(b: &[u8]) -> Option<(&[u8], &[u8])> {

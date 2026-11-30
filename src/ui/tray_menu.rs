@@ -67,6 +67,12 @@ impl TrayMenu {
 
 /// The work area (monitor minus taskbar) and DPI scale of the monitor under the click, in physical pixels.
 /// Asked of Windows directly: egui's own scale can be stale while the main window is hidden.
+#[cfg(not(windows))]
+fn monitor_at(_x: f32, _y: f32) -> (Rect, f32) {
+    (Rect::EVERYTHING, 1.0)
+}
+
+#[cfg(windows)]
 fn monitor_at(x: f32, y: f32) -> (Rect, f32) {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};

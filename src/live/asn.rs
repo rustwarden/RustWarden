@@ -162,6 +162,13 @@ fn cymru_name(ip: IpAddr) -> String {
 }
 
 /// The first string of a TXT record, asked of Windows in this process (no helper program that Block All would have to let out).
+#[cfg(not(windows))]
+fn txt_lookup(_name: &str) -> Option<String> {
+    // TODO(linux): a small UDP TXT query to the system resolver; until then the lookup falls back to the web API.
+    None
+}
+
+#[cfg(windows)]
 fn txt_lookup(name: &str) -> Option<String> {
     use windows::Win32::NetworkManagement::Dns::{DNS_QUERY_STANDARD, DNS_RECORDA, DNS_TYPE_TEXT, DnsFree, DnsFreeRecordList, DnsQuery_A};
     use windows::core::PCSTR;

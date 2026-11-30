@@ -51,6 +51,13 @@ mod verify_log;
 mod widgets;
 
 /// The window rectangle saved by the last run as (position, size) in points, when enough of it is still on a screen to be reachable.
+#[cfg(not(windows))]
+fn saved_window() -> Option<([f32; 2], [f32; 2])> {
+    // Wayland doesn't let a window place itself, so only the size would be restored: not worth the surprise.
+    None
+}
+
+#[cfg(windows)]
 fn saved_window() -> Option<([f32; 2], [f32; 2])> {
     use windows::Win32::UI::HiDpi::GetDpiForSystem;
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
@@ -67,6 +74,10 @@ fn saved_window() -> Option<([f32; 2], [f32; 2])> {
 
 /// DLLs load from the exe's folder and System32 only, never from the current folder or PATH, which a program running as
 /// the user controls. (WinDivert is loaded by its full path in the admin-only folder.)
+#[cfg(not(windows))]
+fn harden_dll_search() {}
+
+#[cfg(windows)]
 fn harden_dll_search() {
     use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories};
     // SAFETY: a process-wide setting, made before anything else loads a library.

@@ -14,6 +14,7 @@ use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, SendARP};
 
 const OUI_TABLE: &str = include_str!("../../assets/oui.tsv");
@@ -109,6 +110,13 @@ pub fn sweep_targets(ip: Ipv4Addr, prefix: u8) -> Result<Vec<Ipv4Addr>, String> 
 }
 
 /// One ICMP echo; true only for a real reply (not a router's "unreachable").
+#[cfg(not(windows))]
+fn ping(target: Ipv4Addr, timeout_ms: u32) -> bool {
+    let secs = timeout_ms.div_ceil(1000).max(1).to_string();
+    std::process::Command::new("ping").args(["-n", "-c", "1", "-W", &secs, &target.to_string()]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
 fn ping(target: Ipv4Addr, timeout_ms: u32) -> bool {
     let Ok(h) = (unsafe { IcmpCreateFile() }) else { return false };
     let mut buf = [0u8; 128];
@@ -163,6 +171,24 @@ pub fn networks() -> Vec<(NetworkInfo, Adapter)> {
         .collect()
 }
 
+#[cfg(not(windows))]
+fn arp_probe(target: Ipv4Addr, _source: Ipv4Addr) -> Option<[u8; 6]> {
+    // The kernel's neighbour table holds the answer once the host has been pinged or has talked to us.
+    let table = std::fs::read_to_string("/proc/net/arp").ok()?;
+    table.lines().skip(1).find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() < 4 || f[0] != target.to_string() {
+            return None;
+        }
+        let mut mac = [0u8; 6];
+        for (i, part) in f[3].split(':').enumerate().take(6) {
+            mac[i] = u8::from_str_radix(part, 16).ok()?;
+        }
+        netinfo::is_unicast_mac(&mac).then_some(mac)
+    })
+}
+
+#[cfg(windows)]
 fn arp_probe(target: Ipv4Addr, source: Ipv4Addr) -> Option<[u8; 6]> {
     let mut mac = [0u8; 8];
     let mut len = 6u32;
@@ -180,6 +206,22 @@ fn ptr_name(ip: Ipv4Addr) -> String {
 /// The address's name from a DNS PTR record only. GetNameInfoW falls back to a NetBIOS node-status query sent
 /// straight to the address when there is no PTR, which leaks this PC's name to internet hosts and shows up as
 /// unexplained "Kernel: NetBIOS" traffic. LAN names come from `nbstat` instead.
+#[cfg(not(windows))]
+pub fn reverse_dns(ip: Ipv4Addr) -> Option<String> {
+    // getnameinfo with NI_NAMEREQD asks DNS for the PTR record only.
+    let sa = libc::sockaddr_in { sin_family: libc::AF_INET as libc::sa_family_t, sin_port: 0, sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(ip.octets()) }, sin_zero: [0; 8] };
+    let mut host = [0 as libc::c_char; 256];
+    // SAFETY: `sa` and `host` outlive the call and the lengths passed are their real sizes.
+    let rc = unsafe { libc::getnameinfo((&raw const sa).cast(), size_of::<libc::sockaddr_in>() as libc::socklen_t, host.as_mut_ptr(), host.len() as libc::socklen_t, std::ptr::null_mut(), 0, libc::NI_NAMEREQD) };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: getnameinfo wrote a NUL-terminated string.
+    let name = unsafe { std::ffi::CStr::from_ptr(host.as_ptr()) }.to_string_lossy().trim_end_matches('.').to_owned();
+    (!name.is_empty() && name.parse::<IpAddr>().is_err()).then_some(name)
+}
+
+#[cfg(windows)]
 pub fn reverse_dns(ip: Ipv4Addr) -> Option<String> {
     use windows::Win32::NetworkManagement::Dns::{DNS_QUERY_NO_NETBT, DNS_QUERY_OPTIONS, DNS_QUERY_STANDARD, DNS_RECORDA, DNS_TYPE_PTR, DnsFree, DnsFreeRecordList, DnsQuery_A};
     use windows::core::PCSTR;

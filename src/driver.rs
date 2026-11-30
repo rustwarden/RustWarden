@@ -6,6 +6,7 @@
 //! APIs: what is pinned, what state the folder is in, and the install/remove steps.
 
 use crate::settings::{admin_dir, data_dir};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -140,7 +141,9 @@ fn install_steps() -> Result<(), String> {
     set_progress("Unpacking…");
     std::fs::create_dir_all(&tmp).map_err(|e| format!("Can't create a folder to unpack into: {e}"))?;
     let mut tar = crate::sys::tool("tar.exe");
-    tar.arg("-xf").arg(&zip).arg("-C").arg(&tmp).creation_flags(crate::sys::NO_WINDOW);
+    tar.arg("-xf").arg(&zip).arg("-C").arg(&tmp);
+    #[cfg(windows)]
+    tar.creation_flags(crate::sys::NO_WINDOW);
     let status = crate::sys::etw::spawn_own(&mut tar).and_then(|mut c| c.wait()).map_err(|e| format!("Can't unpack the driver: {e}"))?;
     if !status.success() {
         tidy();
@@ -167,7 +170,9 @@ pub fn remove() -> Result<(), String> {
 fn remove_steps(dir: &Path) -> Result<(), String> {
     for verb in ["stop", "delete"] {
         let mut sc = crate::sys::tool("sc.exe");
-        sc.args([verb, SERVICE]).creation_flags(crate::sys::NO_WINDOW);
+        sc.args([verb, SERVICE]);
+        #[cfg(windows)]
+        sc.creation_flags(crate::sys::NO_WINDOW);
         // The service may never have been started; an error here is fine as long as the files can go.
         let _ = sc.output();
     }

@@ -5,6 +5,7 @@
 //! line the program prints.
 
 use std::io::{BufRead, Read};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -219,7 +220,9 @@ fn run_user_tool(cmd: &Command, what: &str) -> Result<(), String> {
 }
 
 fn run_tool(cmd: &mut Command, what: &str) -> Result<(), String> {
-    cmd.stdout(Stdio::null()).stderr(Stdio::piped()).creation_flags(crate::sys::NO_WINDOW);
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(crate::sys::NO_WINDOW);
     let child = crate::sys::etw::spawn_own(cmd).map_err(|e| format!("{what}: {e}"))?;
     let out = child.wait_with_output().map_err(|e| format!("{what}: {e}"))?;
     if out.status.success() {

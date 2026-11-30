@@ -95,8 +95,13 @@ pub(super) fn screen_size(ctx: &egui::Context) -> egui::Vec2 {
     if let Some(size) = ctx.input(|i| i.viewport().monitor_size) {
         return size;
     }
-    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    #[cfg(windows)]
+    let (w, h) = {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+    };
+    #[cfg(not(windows))]
+    let (w, h) = (0, 0);
     if w > 0 && h > 0 { vec2(w as f32, h as f32) / ctx.pixels_per_point() } else { vec2(1920.0, 1080.0) }
 }
 

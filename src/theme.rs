@@ -333,6 +333,7 @@ pub fn restyle(ctx: &egui::Context) {
 /// The extended DWM frame makes Windows paint its own caption buttons under ours. They come with the
 /// system-menu style, which the window toolkit puts back whenever it refreshes the window, so this is
 /// checked every frame and only touches the window when the style is back.
+#[cfg(windows)]
 pub fn hide_caption_buttons(hwnd: isize) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_SYSMENU};
@@ -374,6 +375,7 @@ fn border_hit(rect: (i32, i32, i32, i32), x: i32, y: i32, edge: i32) -> Option<i
     })
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn resize_proc(
     hwnd: windows::Win32::Foundation::HWND,
     msg: u32,
@@ -408,6 +410,7 @@ unsafe extern "system" fn resize_proc(
 /// The window has no frame of its own, so its whole outer border is made a sizing handle: Windows then
 /// shows the resize cursor and runs the resize itself, wherever the pointer is on any edge or corner.
 /// Call once, from the thread that owns the window.
+#[cfg(windows)]
 pub fn install_resize_border(hwnd: isize) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::SetWindowSubclass;
@@ -418,6 +421,7 @@ pub fn install_resize_border(hwnd: isize) {
 }
 
 /// `tint` swaps acrylic for Mica, which Windows colours from the wallpaper.
+#[cfg(windows)]
 pub fn acrylic(hwnd: isize, dark: bool, tint: bool) {
     MICA.store(tint, Relaxed);
     use windows::Win32::Foundation::HWND;
@@ -439,6 +443,7 @@ pub fn acrylic(hwnd: isize, dark: bool, tint: bool) {
 /// system, no activation and no Alt-Tab entry, and, with `fade`, a fade-in while the window is new. Info panels and
 /// menus pass `false`: they appear at once. A faded window stays layered at full opacity once it has settled, since
 /// switching the style off redraws the window as a visible flash. Safe to call every frame; each window is set up once.
+#[cfg(windows)]
 pub fn toast_window(title: &str, fade: bool) {
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -490,6 +495,16 @@ pub fn toast_window(title: &str, fade: bool) {
         }
     }
 }
+
+/// Window chrome tweaks that only exist on Windows (DWM, caption buttons, resize border): no-ops elsewhere.
+#[cfg(not(windows))]
+pub fn hide_caption_buttons(_hwnd: isize) {}
+#[cfg(not(windows))]
+pub fn install_resize_border(_hwnd: isize) {}
+#[cfg(not(windows))]
+pub fn acrylic(_hwnd: isize, _dark: bool, _tint: bool) {}
+#[cfg(not(windows))]
+pub fn toast_window(_title: &str, _fade: bool) {}
 
 #[cfg(test)]
 mod tests {

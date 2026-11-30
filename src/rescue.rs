@@ -10,6 +10,7 @@ const LOG: &str = "rescue.log";
 
 pub fn run() -> i32 {
     // The exe is a GUI app with no console; attach to the terminal that started it, if there is one.
+    #[cfg(windows)]
     let _ = unsafe { windows::Win32::System::Console::AttachConsole(u32::MAX) };
     let mut say = |msg: &str| {
         let _ = writeln!(std::io::stdout(), "{msg}");

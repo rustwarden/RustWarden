@@ -21,8 +21,13 @@ pub struct Tray {
 /// The tray icon at the size Windows will actually show it (16 px at 100% scaling), so we do the
 /// downscale ourselves with a proper filter instead of leaving it to the shell, plus an optional red unread dot.
 fn icon(badge: bool) -> Icon {
-    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
-    let size = (unsafe { GetSystemMetrics(SM_CXSMICON) }).clamp(16, 64) as u32;
+    #[cfg(windows)]
+    let size = {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        (unsafe { GetSystemMetrics(SM_CXSMICON) }).clamp(16, 64) as u32
+    };
+    #[cfg(not(windows))]
+    let size = 22u32;
     let (rgba, w, h) = crate::util::small_icon_rgba();
     let mut small = crate::util::downscale_rgba(&rgba, w, h, size);
     if badge {

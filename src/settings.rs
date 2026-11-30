@@ -810,13 +810,34 @@ fn env_dir(var: &str) -> Option<PathBuf> {
 }
 
 /// `%APPDATA%\RustWarden`, falling back to the working directory.
+#[cfg(windows)]
 pub fn config_dir() -> PathBuf {
     env_dir("APPDATA").unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// `$XDG_CONFIG_HOME/rustwarden` (default `~/.config/rustwarden`).
+#[cfg(not(windows))]
+pub fn config_dir() -> PathBuf {
+    xdg_dir("XDG_CONFIG_HOME", ".config")
+}
+
 /// `%LOCALAPPDATA%\RustWarden`: database, icon cache, GeoIP database.
+#[cfg(windows)]
 pub fn data_dir() -> PathBuf {
     env_dir("LOCALAPPDATA").unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// `$XDG_DATA_HOME/rustwarden` (default `~/.local/share/rustwarden`).
+#[cfg(not(windows))]
+pub fn data_dir() -> PathBuf {
+    xdg_dir("XDG_DATA_HOME", ".local/share")
+}
+
+/// `$VAR/rustwarden`, or `$HOME/<fallback>/rustwarden`, or the working directory.
+#[cfg(not(windows))]
+fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
+    let base = std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)));
+    base.map_or_else(|| PathBuf::from("."), |b| b.join("rustwarden"))
 }
 
 /// Where versions before the rename to RustWarden kept what [`admin_dir`] holds now.
@@ -826,12 +847,32 @@ pub fn legacy_admin_dir() -> PathBuf {
 
 /// `Program Files\RustWarden`: only administrators can write here, so elevated code may load or run what it holds.
 /// Windows is asked, not `%ProgramFiles%`, because a user can override environment variables.
+#[cfg(windows)]
 pub fn admin_dir() -> PathBuf {
     use windows::Win32::UI::Shell::FOLDERID_ProgramFiles;
     PathBuf::from(known_folder(&FOLDERID_ProgramFiles).unwrap_or_else(|| r"C:\Program Files".to_owned())).join("RustWarden")
 }
 
+/// `/var/lib/rustwarden`: root-owned state of the daemon (the counterpart of Program Files\RustWarden).
+#[cfg(not(windows))]
+pub fn admin_dir() -> PathBuf {
+    PathBuf::from("/var/lib/rustwarden")
+}
+
+/// The folder programs are installed in: `Program Files` on Windows, `/usr` on Linux.
+pub fn program_files() -> String {
+    #[cfg(windows)]
+    {
+        known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles).unwrap_or_else(|| r"C:\Program Files".to_owned())
+    }
+    #[cfg(not(windows))]
+    {
+        "/usr".to_owned()
+    }
+}
+
 /// A folder Windows names (not an environment variable, which any program running as the user can override).
+#[cfg(windows)]
 pub fn known_folder(id: &windows::core::GUID) -> Option<String> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
@@ -845,6 +886,13 @@ pub fn known_folder(id: &windows::core::GUID) -> Option<String> {
 }
 
 /// The Windows folder, asked of Windows (`%SystemRoot%` can be overridden by the user's own programs).
+#[cfg(not(windows))]
+pub fn windows_dir() -> String {
+    "/".to_owned()
+}
+
+/// The Windows folder, asked of Windows.
+#[cfg(windows)]
 pub fn windows_dir() -> String {
     let mut buf = [0u16; 260];
     let n = unsafe { windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;

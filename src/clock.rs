@@ -1,7 +1,9 @@
 //! Wall-clock helpers: unix time, local offset and the short labels the UI shows.
 
 use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(windows)]
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+#[cfg(windows)]
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
 pub fn now_unix() -> i64 {
@@ -10,6 +12,17 @@ pub fn now_unix() -> i64 {
 
 /// Seconds to add to UTC to get local time at `ts`, with the DST rule in force at that moment
 /// (not today's, which would put history from the other side of a clock change an hour out).
+#[cfg(not(windows))]
+pub fn local_offset_at(ts: i64) -> i64 {
+    // SAFETY: localtime_r writes one `tm` through the pointer, which outlives the call.
+    unsafe {
+        let t: libc::time_t = ts as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { tm.tm_gmtoff as i64 }
+    }
+}
+
+#[cfg(windows)]
 pub fn local_offset_at(ts: i64) -> i64 {
     let ticks = (ts + 11_644_473_600).max(0) as u64 * 10_000_000; // unix seconds to 100 ns since 1601
     let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };

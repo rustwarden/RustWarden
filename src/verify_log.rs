@@ -6,6 +6,7 @@ use std::io::Write;
 
 pub fn run() -> i32 {
     // The exe is a GUI app with no console; attach to the terminal that started it, if there is one.
+    #[cfg(windows)]
     let _ = unsafe { windows::Win32::System::Console::AttachConsole(u32::MAX) };
     match Db::open(&crate::live::db_path()).and_then(|db| db.verify_alerts()) {
         Ok(check) => {
