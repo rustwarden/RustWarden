@@ -1677,6 +1677,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                     self.show_window(ctx, !self.window_visible || minimized);
                 }
                 TrayCmd::Menu(x, y) => self.tray_menu = Some(crate::ui::TrayMenu::new(x, y)),
+                TrayCmd::Act(act) => self.tray_act = Some(act),
             }
         }
     }
