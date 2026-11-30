@@ -1,0 +1,140 @@
+# Linux port: handoff and status
+
+Branch: `ccr-ec87129f-hadxx4` (side branch; **never touch `main`** until the user says the port works).
+This file is the full context for whoever continues the work (another Claude session, on the user's Ubuntu 26.04 VM or here).
+Read `AGENTS.md` too; it was updated for this port.
+
+## What the user wants
+
+- Port RustWarden (Windows network monitor + firewall front-end, Rust, egui) to Linux with **feature parity where possible**.
+- **Primary target: Ubuntu 26.04**, Wayland only, AppArmor enforcing. General deb/rpm compatibility is secondary.
+- Ships as **one `.deb`** that installs with `apt install ./file.deb`, containing **both** the root daemon and the window.
+- **VPN support**: detect a running VPN (the user tests with PIA; it was cheap) so traffic is **not double-counted**, and every VPN feature must work: kill switch, DNS leak check, P2P guard.
+- Windows and Linux **build and release together**: one workflow, if either build or test fails, no release for either.
+- **Parity rule**: a feature made for one platform must work on the other or be hidden there. Never show a control that says "not supported".
+- Work only on the side branch. Commit and push freely there. The user lifted the usual "don't commit unless asked" rule for this branch.
+- Give **short, regular updates** while working. The user watches token use closely. Don't dump big outputs, don't loop.
+- The user will test on an **Ubuntu 26.04 VM** (not available from the cloud sandbox).
+
+## Working agreements (from the user and AGENTS.md)
+
+- Run `cargo fmt`, `cargo clippy` and `cargo test` before committing. Add unit tests for new logic.
+- Check **both** targets compile before every commit: `cargo check` (Linux) and `cargo check --target x86_64-pc-windows-gnu`
+  (needs `rustup target add x86_64-pc-windows-gnu` and `apt install gcc-mingw-w64-x86-64`).
+- Versioning/changes.md/FEATURES.md/docs rules in AGENTS.md apply to real features. Not done yet for the port; do them when features become user-visible
+  (the user relaxed the usual rules for the side branch, ask if unsure).
+- Every new feature also needs Demo mode (`MockBackend` in `src/demo.rs`) as well as Live mode.
+- Local-first: no outbound network calls unless the user enabled the feature.
+- Anything creating firewall rules or QoS policies must be tagged as RustWarden's and removable in bulk (on Linux: one nftables table, delete it).
+- Secrets: DPAPI on Windows, per-user key file on Linux (done).
+
+## Architecture
+
+**Seam.** `windows` is a Windows-only dependency. Every module in `src/sys/` has a Windows file and a Linux file with the same public API
+in `src/sys/linux/` (declared in `src/sys/mod.rs` with `#[cfg(windows)]` / `#[cfg(not(windows))] #[path = "linux/x.rs"]`). Base helpers moved to
+`src/sys/win_base.rs` (Windows) and `src/sys/linux/base.rs`. Everything above `sys/` stays platform-neutral. Don't use the `windows` crate outside the Windows files.
+Platform bits elsewhere are `cfg`-gated in place (main, theme, clock, settings, scanner, asn, tray, toast, popup, update, driver, rescue, verify_log).
+`helper.rs` is shared (two lines gated).
+
+**Privilege split.** The window runs as the user and keeps all logic (`LiveBackend`). The root daemon (`rustwarden --daemon`, `src/daemon.rs`)
+implements the privileged OS calls. The Linux `sys` modules that need root become thin clients of the daemon, so the daemon mirrors the same API boundary Windows has.
+
+**Daemon protocol** (`src/daemon.rs`): unix socket `/run/rustwarden/rustwarden.sock` (mode 0666, authorisation in code), one JSON object per line.
+Request `{"id":1,"method":"ping","params":{}}`, reply `{"id":1,"ok":true,"result":{..},"error":null}`. `{"method":"subscribe"}` turns the connection into a stream
+of `{"event":"net","data":<NetEvent>}`. Every caller is checked with `SO_PEERCRED`: root or a member of `sudo`/`admin`/`rustwarden`.
+`PROTOCOL = 1`. Methods so far: `ping`, `subscribe`. The window follows the daemon's stream and falls back to its own unprivileged `sock_diag` view when no daemon answers
+(`src/sys/linux/etw.rs`). Add firewall, limits and blocked-connection events as further methods/events.
+
+## Status of each Linux module (`src/sys/linux/`)
+
+Real: `base` (is_elevated via geteuid, xdg-open, locale region), `netinfo` (adapters via getifaddrs + /sys/class/net, VPN tunnel detection, routes, per-link DNS via
+`resolvectl`, ARP neighbours, host routes), `ifstats` (/proc/net/dev), `conns` (/proc/net/tcp[6] + inode→pid), `pdh` (CPU/mem/disk/per-program from /proc),
+`dpapi` (ChaCha20-Poly1305, 0600 key file in config dir, refuses an open key), `apps` (pid paths, real SHA-256), `curl`, `proc` (spawn), `notify` (notify-send),
+`etw` (sock_diag TCP byte accounting; daemon stream; local fallback), `autostart`/`firewall`/`qos`/... see below.
+
+Stubs (return empty/Err, **must become real or be hidden in the UI**): `firewall` (all rule functions Err), `qos`, `wfp` (blocked-connection events), `audit`, `windivert`
+(Driver mode), `autostart` (service install, single instance, startup entry), `upnp`, `webview` (thinkbroadband sign-in), `services`, `session`, `watch`
+(root certs, startup entries), `modal`, `picker`, `wallpaper`, `accent`, `accounts`, `defender`, `eventlog`, `filedialog`, `icmp`.
+Windows-only features (Defender exclusion, Windows service list, svchost split, Windows extras, WinDivert Driver mode UI) must be **hidden** on Linux per the parity rule.
+
+VPN tunnel detection (`netinfo::is_tunnel_kind`): link type 65534 (tun/WireGuard/Tailscale), PPP, DEVTYPE wireguard/ppp, VPN-ish names (tun, wg*, pia, tailscale, nordlynx,
+proton, mullvad, ppp, zt...). Docker/veth/virbr/vnet/br-/lxc/podman/cni are *virtual NICs*, not VPNs. The existing logic above `sys/` (guard.rs kill switch, alerts DNS leak,
+p2p.rs, traffic.rs `is_vpn_outer`) is built on `Adapter.tunnel` and should work once the firewall is real.
+
+## State when this was written
+
+- Linux: `cargo check` clean (dead-code warnings only), ~510 tests, all passing. Windows target: `cargo check` clean.
+- Demo mode runs on Linux (X11 under Xvfb, software GL): 15 screenshots rendered via the built-in `RUSTWARDEN_SHOTS=<dir>` mode.
+- Live mode runs: real traffic graph. The status banner shows "Prompt can't see blocked connections: Blocked-connection events aren't available on Linux yet"
+  because `wfp` is a stub. That banner must not ship (parity rule): implement or hide.
+- Tray: native menu on its own GTK thread (`src/tray.rs`, Linux half). Not seen on a real desktop yet.
+- Daemon skeleton: ping + subscribe tested end to end as root in the sandbox.
+- Release workflows (`.github/workflows/release*.yml`, `screenshots.yml`) are still Windows-only.
+
+Commits on the branch (newest last): platform seam; secrets+hash+tests; adapters/VPN; TCP table+pdh; tray; sock_diag accounting; fmt; daemon skeleton.
+
+## Findings worth knowing
+
+1. **sock_diag polling misses short connections** (500 ms poll; a burst of short HTTP requests produced one 39-byte event). Fine for long flows, not for web bursts or UDP.
+2. **Conntrack is the better source.** With `sysctl net.netfilter.nf_conntrack_acct=1` and any nftables table that references `ct`, `/proc/net/nf_conntrack`
+   lists every flow (TCP **and UDP/QUIC**) with `packets=`/`bytes=` both directions, and finished TCP flows linger ~120 s (TIME_WAIT) so a 1 s poll catches short ones.
+   Line format: `ipv4 2 tcp 6 431999 ESTABLISHED src=.. dst=.. sport=.. dport=.. packets=N bytes=N src=.. dst=.. sport=.. dport=.. packets=N bytes=N [ASSURED] ...`.
+   Daemon must set the sysctl (remember the old value, restore on exit) and keep a ct-referencing table loaded so tracking is on.
+3. **Per-program attribution needs the process at connection start.** Plan: NFQUEUE on `ct state new` (see below) resolves tuple→inode (sock_diag by 4-tuple)→pid (/proc/*/fd), and
+   remember tuple→pid for accounting. Without it, fall back to the periodic sock_diag/udp socket map.
+4. WireGuard outer UDP traffic has no userspace socket (pid 0). Don't count it as app traffic: drop pid-0 flows whose remote is a VPN endpoint (host routes via a non-tunnel adapter).
+   Userspace VPN clients (OpenVPN) are handled by the existing `is_vpn_outer` logic.
+5. Runtime libs the `.deb` must depend on: `libgtk-3-0t64`, `libayatana-appindicator3-1`, `libwebkit2gtk-4.1-0`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxdo3`, `libnotify-bin`,
+   `iproute2`, `nftables`, `libnetfilter-queue1` (if NFQUEUE via the C lib). The app panics at startup without `libxkbcommon-x11` on X11.
+6. On Wayland the toast/ask/alert/info popups (`ui/toast.rs window_builder`, `ui/popup.rs`) are separate borderless windows positioned absolutely. Wayland ignores position and always-on-top,
+   so they appear as ordinary toplevel windows. Works but stacks badly. Better: in-window overlay while the window is visible, native notification (`notify-send` / D-Bus with actions) when hidden.
+   The Prompt-mode ask window must stay usable. `toast::clicked_outside` returns false on Linux and `monitor_at` is a stub.
+7. The tray library needs a GTK loop; solved with a dedicated thread. Left click events don't exist for AppIndicator, so the Linux tray is a native menu (Show/hide, Alerts, Settings, Snooze, Restart, Exit).
+   Firewall mode shortcuts from the Windows tray menu are not in it yet (parity gap, low priority).
+8. `nft` syntax: a closing `}` needs a newline or `;` before it. The sandbox kernel (Firecracker 6.18) has nf_tables, conntrack and netfilter netlink, so real `nft` rules can be tested here as root.
+9. The sandbox panics log path: elevated runs write `/var/lib/rustwarden/panic.log` (root) else `$TMP/rustwarden-panic.log`.
+10. `tests`: one alerts test (`new_installs_default_to_no_desktop_popups_old_configs_keep_theirs`) failed once and then passed; possibly order-dependent on shared state. Watch it.
+11. The first-party WASM plugins are not built unless `rustup target add wasm32-wasip1` (the build prints a warning). CI must add the target; check the Plugins tab works on Linux.
+12. Some Windows tests were made platform-aware (`only_our_helpers_are_recognised` is `#[cfg(windows)]`).
+
+## Next steps (in order), with designs
+
+1. **Conntrack accounting in the daemon** (replaces sock_diag byte counts in the daemon path; keep sock_diag as the unprivileged fallback).
+   Poll `/proc/net/nf_conntrack` every ~1 s, per-flow delta keyed by (proto, original tuple). Local end = an address of this machine (netinfo adapters);
+   locally originated: up = original-direction bytes, down = reply bytes; inbound: reversed; skip flows with neither end local (Docker/NAT forwarding).
+   Emit `NetEvent::Data` (two per flow: up and down; `bytes: u32`, `udp` flag, `src`/`dst` such that `flow_of()` in `live/traffic.rs` classifies correctly).
+   pid: tuple→pid map from sock_diag (TCP) and `/proc/net/udp[6]` + inode owners (UDP, match on local port), later from NFQUEUE. Add unit tests on synthetic conntrack lines.
+2. **nftables firewall in the daemon** (`sys/linux/firewall.rs` becomes an RPC client). One table `inet rustwarden` (delete it = remove everything, matches the "removable in bulk" rule).
+   Design: chain `output` (and `input`) with `ct state new queue num N bypass` (fail-open if the daemon dies) plus fast-path `ct mark` accept/drop for decided flows.
+   The daemon's verdict engine decides per new connection from the rule store (program path, direction, ports, addresses, interfaces, enabled), the firewall mode (Prompt / Manual blocking / Block all / disabled),
+   and sets a ct mark. Process identity from sock_diag by 4-tuple → inode → pid → `/proc/pid/exe`. Prompt mode holds the packet and asks the window over the socket (event `ask`), with a timeout
+   falling back to the default. Raw netlink NFQUEUE or the `nfq` crate; prefer raw netlink to limit C deps. Blocked-connection events (replacing `wfp` and the stub banner) come from the verdict engine.
+3. **VPN kill switch and P2P guard** on top of (2): rules `oifname != tunnel` drop except loopback, local ranges, VPN endpoints (host routes), plus fwmark for `wg-quick`. Names must start with `RustWarden guard vpn kill`
+   (see `live/guard.rs` `KILL_PREFIX`). DNS leak alert works from `Adapter.dns` (already real).
+4. **Bandwidth limits** (`sys/linux/qos.rs`): `tc` HTB + cgroup/classid or nft mark, IFB for downloads (Linux can do downloads, unlike Windows Normal mode).
+5. **Autostart / single instance / service** (`sys/linux/autostart.rs`): systemd unit for the daemon, XDG autostart for the window, single-instance lock in `$XDG_RUNTIME_DIR`. Hide Windows-service UI on Linux.
+6. **Hide unsupported UI on Linux** (Windows extras, Driver mode, Defender, Windows services, wallpaper, etc.). Gate with `cfg!(windows)` or a capability flag, never show "not supported".
+7. **Packaging**: `cargo-deb` (or a script) producing `rustwarden_<ver>_amd64.deb`: `/usr/bin/rustwarden`, `/lib/systemd/system/rustwarden-daemon.service` (hardened: `ProtectSystem`, `CAP_NET_ADMIN`, `CAP_NET_RAW`, `CAP_SYS_PTRACE`/`CAP_DAC_READ_SEARCH` for /proc of other users),
+   `/etc/apparmor.d/` profiles for the daemon and the window, polkit not needed (peercred), `.desktop` file, icon, postinst creating group `rustwarden`, prerm removing the nft table and restoring sysctls. Must install with `apt install ./file.deb`.
+8. **AppArmor** (Ubuntu 26.04 enforcing): profile for the daemon (netlink, /proc, /sys, nft, socket in /run/rustwarden) and for the window; WebKitGTK sandbox needs unprivileged user namespaces, which Ubuntu restricts via AppArmor (`kernel.apparmor_restrict_unprivileged_userns`),
+   so test the thinkbroadband sign-in and hide it if it can't work. Treat `DENIED` lines in `journalctl -k | grep apparmor` as bugs.
+9. **Release workflow**: one matrix job (`windows-latest` + `ubuntu-24.04` or 26.04 container), build + test both, produce `RustWarden.exe` and the `.deb`, sign the checksums with the existing ECDSA key flow, publish only if **both** succeed.
+   Update `release.yml`, `release-dev.yml` and `screenshots.yml` (xvfb + mesa for Linux shots). Self-update on Linux: don't replace `/usr/bin`; notify instead (the .exe updater must stay Windows-only).
+10. **Wayland UX**: replace popup windows (see finding 6), a real file chooser (`rfd` with XDG portal) instead of the `None` stubs, and `thinkbroadband` via WebKitGTK if it survives AppArmor.
+11. Docs per AGENTS.md: FEATURES.md Linux section, `docs/` page + `mkdocs.yml` nav, screenshots workflow for Linux, changes.md entries (`[<git user>] ...`).
+
+## Checklist for the Ubuntu 26.04 VM
+
+- Build deps: `sudo apt install build-essential pkg-config libgtk-3-dev libayatana-appindicator3-dev libwebkit2gtk-4.1-dev libxdo-dev libxkbcommon-x11-0 libssl-dev libnetfilter-queue-dev libnftnl-dev libmnl-dev nftables iproute2 libnotify-bin`, Rust stable (+ `rustup target add wasm32-wasip1`).
+- `cargo test` passes (≈510 tests). Any failure on 26.04 is a finding.
+- `sudo ./target/debug/rustwarden --daemon` (stop with Ctrl-C; it removes nothing yet), then in a Wayland session `./target/debug/rustwarden` with `mode = "live"` in `~/.config/rustwarden/config.toml`.
+- Check: window opens natively on Wayland (not XWayland), tray icon/menu appear (Ubuntu ships the AppIndicator extension), real adapters show, **PIA connected → tunnel detected, traffic not doubled**,
+  connections table lists real processes, Settings saves a token (secrets), no `DENIED` in `journalctl -k | grep -i apparmor` / `sudo dmesg | grep -i apparmor`.
+- Report: what fails under AppArmor, which popups misbehave on GNOME/Wayland, tray behaviour, `systemctl`/journal output, anything the sandbox couldn't show.
+- `aa-status`, `loginctl show-session`, `echo $XDG_SESSION_TYPE` for the record.
+
+## Useful commands
+
+- Screenshots without a display: `RUSTWARDEN_SHOTS=<dir> xvfb-run -a ./target/debug/rustwarden` (HOME set to a temp dir; `LIBGL_ALWAYS_SOFTWARE=1`).
+- Compare both targets: `cargo check && cargo check --target x86_64-pc-windows-gnu`.
+- Daemon probe: `python3` unix socket client to `/run/rustwarden/rustwarden.sock` (`{"id":1,"method":"ping"}`).
