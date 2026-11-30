@@ -15,11 +15,9 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Corner {
-    // Where each desktop shows its own notifications' side of the screen.
-    #[cfg_attr(windows, default)]
+    #[default]
     BottomRight,
     BottomLeft,
-    #[cfg_attr(not(windows), default)]
     TopRight,
     TopLeft,
 }
