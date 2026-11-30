@@ -160,7 +160,7 @@ fn main() -> eframe::Result {
         .with_inner_size([1190.0, 780.0])
         .with_min_inner_size([1160.0, 640.0])
         .with_decorations(false)
-        .with_transparent(true);
+        .with_transparent(theme::BACKDROP);
     // Where the last run left the window, if that is still on a screen; otherwise the middle of the screen.
     let saved = if shots.is_none() { saved_window() } else { None };
     if let Some((pos, size)) = saved {

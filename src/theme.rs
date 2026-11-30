@@ -245,10 +245,19 @@ pub fn chart_fill() -> Color32 {
     pick(Color32::from_rgba_premultiplied(12, 19, 36, 40), Color32::from_rgba_premultiplied(20, 30, 60, 60))
 }
 
-/// Sets theme and acrylic strength (0..=1 -> surfaces 255..~110 alpha).
+/// Whether the OS draws a backdrop behind a see-through window (Windows' acrylic and Mica). Without one every
+/// window must be opaque, and the settings for it are hidden.
+pub const BACKDROP: bool = cfg!(windows);
+
+/// Surface opacity for an acrylic strength (0..=1 -> 255..~110), always solid without a backdrop.
+fn surface_alpha(acrylic: f32, backdrop: bool) -> u8 {
+    if backdrop { (255.0 - acrylic.clamp(0.0, 1.0) * 145.0) as u8 } else { 255 }
+}
+
+/// Sets theme and acrylic strength.
 pub fn set(dark: bool, acrylic: f32) {
     DARK.store(dark, Relaxed);
-    ALPHA.store((255.0 - acrylic.clamp(0.0, 1.0) * 145.0) as u8, Relaxed);
+    ALPHA.store(surface_alpha(acrylic, BACKDROP), Relaxed);
 }
 
 /// Sets how opaque popups are at the least (0.5..=1).
@@ -508,6 +517,13 @@ pub fn toast_window(_title: &str, _fade: bool) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn surfaces_are_solid_without_a_backdrop() {
+        assert_eq!(super::surface_alpha(1.0, false), 255);
+        assert_eq!(super::surface_alpha(0.0, true), 255);
+        assert_eq!(super::surface_alpha(1.0, true), 110);
+    }
+
     #[test]
     fn the_app_theme_wins_over_the_windows_one() {
         let ctx = egui::Context::default();

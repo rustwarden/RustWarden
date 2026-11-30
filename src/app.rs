@@ -2042,7 +2042,11 @@ impl eframe::App for RustWarden {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0; 4] // let the acrylic backdrop show through
+        if theme::BACKDROP {
+            [0.0; 4] // let the acrylic backdrop show through
+        } else {
+            theme::surface_solid().to_normalized_gamma_f32()
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

@@ -574,7 +574,7 @@ impl Dialog<'_> {
         st.shown_frame = frame;
         let parent = ctx.input(|i| i.viewport().outer_rect).unwrap_or(ctx.content_rect());
         // A dialog opened from another dialog (a plugin's settings) is solid: its see-through backdrop over a see-through owner went clear.
-        let backdrop = self.backdrop && ctx.viewport_id() == egui::ViewportId::ROOT;
+        let backdrop = crate::theme::BACKDROP && self.backdrop && ctx.viewport_id() == egui::ViewportId::ROOT;
         let size = st.size.unwrap_or(vec2(420.0, 160.0));
         let pos = *st.pos.get_or_insert(parent.center() - size / 2.0);
         let builder = egui::ViewportBuilder::default()

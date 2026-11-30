@@ -1790,18 +1790,22 @@ fn personalise_section(ui: &mut Ui, s: &mut Settings) {
                     });
                 });
                 c.enable(true);
-                c.row("Acrylic intensity", "How much of the colours behind the window shine through (Windows 11).", |ui| {
-                    crate::widgets::slider(ui, &mut s.acrylic, 0.0..=1.0, 0.01, |v| format!("{:.0}%", v * 100.0));
-                });
+                if crate::theme::BACKDROP {
+                    c.row("Acrylic intensity", "How much of the colours behind the window shine through (Windows 11).", |ui| {
+                        crate::widgets::slider(ui, &mut s.acrylic, 0.0..=1.0, 0.01, |v| format!("{:.0}%", v * 100.0));
+                    });
+                }
                 c.row("Use Windows accent colour", "Follows the accent colour set in Windows, and changes with it.", |ui| {
                     crate::widgets::small_toggle(ui, &mut s.accent_windows);
                 });
                 c.enable(!s.accent_windows);
                 c.block(|ui| accent_picker(ui, &mut s.accent));
                 c.enable(true);
-                c.row("Tint with wallpaper colour", "Uses the Mica backdrop, coloured by your wallpaper like File Explorer, instead of grey acrylic.", |ui| {
-                    crate::widgets::small_toggle(ui, &mut s.tint);
-                });
+                if crate::theme::BACKDROP {
+                    c.row("Tint with wallpaper colour", "Uses the Mica backdrop, coloured by your wallpaper like File Explorer, instead of grey acrylic.", |ui| {
+                        crate::widgets::small_toggle(ui, &mut s.tint);
+                    });
+                }
                 c.row("UI scale", "Scales every window, popup and banner. Applies when you save.", |ui| {
                     crate::widgets::slider(ui, &mut s.text_scale, 1.0..=1.5, 0.1, |v| format!("{v:.1}x")).on_hover_text("1.0x – 1.5x");
                 });
@@ -1809,9 +1813,11 @@ fn personalise_section(ui: &mut Ui, s: &mut Settings) {
         }
         _ => {
             group(ui, "", |c| {
-                c.row("Popup opacity", "The least opaque the Traffic detail popups get, however strong the Acrylic is. Notifications are always solid.", |ui| {
-                    crate::widgets::slider(ui, &mut s.popup_opacity, 0.5..=1.0, 0.01, |v| format!("{:.0}%", v * 100.0));
-                });
+                if crate::theme::BACKDROP {
+                    c.row("Popup opacity", "The least opaque the Traffic detail popups get, however strong the Acrylic is. Notifications are always solid.", |ui| {
+                        crate::widgets::slider(ui, &mut s.popup_opacity, 0.5..=1.0, 0.01, |v| format!("{:.0}%", v * 100.0));
+                    });
+                }
                 c.row("Popup corner", "Where alert and Prompt popups appear.", |ui| {
                     egui::ComboBox::from_id_salt("popup_corner").selected_text(s.popup_corner.label()).icon(crate::widgets::combo_icon).show_ui(ui, |ui| {
                         for corner in crate::ui::toast::Corner::ALL {
