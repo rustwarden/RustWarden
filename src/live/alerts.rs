@@ -219,7 +219,13 @@ impl AlertKind {
             Self::Threat => "Malicious IP protection",
             Self::DnsThreat => "Malicious domain alerts",
             Self::ThinkBroadband => "ThinkBroadband Quality Monitor packet loss",
-            Self::UserAccounts => "Windows user account monitor",
+            Self::UserAccounts => {
+                if cfg!(windows) {
+                    "Windows user account monitor"
+                } else {
+                    "User account monitor"
+                }
+            }
             Self::ScheduledTasks => "Scheduled task monitor",
             Self::RootCerts => "Root certificate store monitor",
             Self::StartupEntries => "Startup entry monitor",
@@ -253,7 +259,7 @@ impl AlertKind {
             Self::NewDevice => ("Demo-Phone", "joined the network at", "192.168.1.77"),
             Self::DeviceSpoof => ("HomeNET", "192.168.1.1 now has a different MAC address (possible ARP spoofing):", "02:00:00:00:00:01 → 02:00:00:00:00:99"),
             Self::DeviceReturned => ("HomeNET", "has a device that returned after 21 days away:", "192.168.1.38 (Lamp, Living room)"),
-            Self::RemoteSession => ("demouser", "started a Remote Desktop session from", "203.0.113.9"),
+            Self::RemoteSession => ("demouser", if cfg!(windows) { "started a Remote Desktop session from" } else { "started a remote session from" }, "203.0.113.9"),
             Self::DataPlan => ("", "You have used 75% of your data plan", ""),
             Self::Away => ("", "While you were away: 3 apps used the network", ""),
             Self::FirewallRules => ("", "A RustWarden firewall rule was changed outside RustWarden", ""),
@@ -261,7 +267,7 @@ impl AlertKind {
             Self::Threat => ("demo.exe", "connected to a malicious IP address", "203.0.113.66"),
             Self::DnsThreat => ("demo.exe", "looked up a malicious domain:", "malware.example"),
             Self::ThinkBroadband => ("", "Packet loss of 5% detected", ""),
-            Self::UserAccounts => ("demouser", "Windows account was created", ""),
+            Self::UserAccounts => ("demouser", if cfg!(windows) { "Windows account was created" } else { "A user account was created" }, ""),
             Self::ScheduledTasks => ("DemoTask", "scheduled task was added", ""),
             Self::RootCerts => ("Root certificates", "added a trusted root certificate:", "machine 0123456789ABCDEF0123456789ABCDEF01234567"),
             Self::StartupEntries => ("Startup entries", "added a startup entry:", "user Run: Demo=demo.exe"),
@@ -303,12 +309,48 @@ impl AlertKind {
             Self::Threat => "Notify me when a program connects to a known malicious or botnet IP address.",
             Self::DnsThreat => "Notify me when a program looks up a domain on a malicious-domain list (turn the lists on in Settings > Malicious IP protection).",
             Self::ThinkBroadband => "Notify me when the ThinkBroadband Quality Monitor sees packet loss (set the level in Settings > Plugins).",
-            Self::UserAccounts => "Notify me if a Windows user account is created, activated, deactivated or deleted.",
-            Self::ScheduledTasks => "Notify me if a new Windows Task Scheduler task is added (malware often uses one to survive a reboot).",
-            Self::RootCerts => "Notify me if a trusted root certificate is added to Windows (malware and interception tools add them to read encrypted traffic).",
-            Self::StartupEntries => "Notify me if a program is added to the Run keys or the Startup folders, so it starts with Windows.",
-            Self::NewServices => "Notify me if a new Windows service or driver is installed.",
-            Self::MicCamera => "Notify me when an app starts using the microphone or camera (from the Windows privacy log).",
+            Self::UserAccounts => {
+                if cfg!(windows) {
+                    "Notify me if a Windows user account is created, activated, deactivated or deleted."
+                } else {
+                    "Notify me if a user account is created, activated, deactivated or deleted."
+                }
+            }
+            Self::ScheduledTasks => {
+                if cfg!(windows) {
+                    "Notify me if a new Windows Task Scheduler task is added (malware often uses one to survive a reboot)."
+                } else {
+                    "Notify me if a new cron job or systemd timer is added (malware often uses one to survive a reboot)."
+                }
+            }
+            Self::RootCerts => {
+                if cfg!(windows) {
+                    "Notify me if a trusted root certificate is added to Windows (malware and interception tools add them to read encrypted traffic)."
+                } else {
+                    "Notify me if a trusted root certificate is added to the system (malware and interception tools add them to read encrypted traffic)."
+                }
+            }
+            Self::StartupEntries => {
+                if cfg!(windows) {
+                    "Notify me if a program is added to the Run keys or the Startup folders, so it starts with Windows."
+                } else {
+                    "Notify me if a program is set to start by itself: an autostart entry, a systemd unit or a cron job."
+                }
+            }
+            Self::NewServices => {
+                if cfg!(windows) {
+                    "Notify me if a new Windows service or driver is installed."
+                } else {
+                    "Notify me if a new system service is installed."
+                }
+            }
+            Self::MicCamera => {
+                if cfg!(windows) {
+                    "Notify me when an app starts using the microphone or camera (from the Windows privacy log)."
+                } else {
+                    "Notify me when an app starts using the microphone or camera."
+                }
+            }
             Self::Quota => "Notify me when an app, or all traffic, nears or reaches a data quota (set them in Settings > Quotas).",
             Self::PublicIp => {
                 "Notify me when this PC's public IP address (or its ISP) changes, e.g. a new lease, a VPN dropping or a move to another network. Turn the check on in Settings > Countries & Network; it asks a web service for the address."

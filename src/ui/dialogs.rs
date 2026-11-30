@@ -250,7 +250,7 @@ impl RustWarden {
                     ui.horizontal_top(|ui| {
                         let (icon, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
                         crate::icons::paint(ui.painter(), crate::icons::Icon::Info, icon, theme::accent_text());
-                        ui.add(egui::Label::new(egui::RichText::new("Allow or block a program by where it connects: a domain, an AS number or a country. Windows Firewall only knows addresses, so RustWarden turns each rule into the addresses it can find and keeps them up to date. A domain covers what this PC has looked up for it, so a program's first connection to a brand-new server can fail once. Programs using their own encrypted DNS are not seen.").font(theme::font(14.0)).color(theme::text())).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new("Allow or block a program by where it connects: a domain, an AS number or a country. The firewall only knows addresses, so RustWarden turns each rule into the addresses it can find and keeps them up to date. A domain covers what this PC has looked up for it, so a program's first connection to a brand-new server can fail once. Programs using their own encrypted DNS are not seen.").font(theme::font(14.0)).color(theme::text())).wrap());
                     });
                 });
 
@@ -744,7 +744,7 @@ impl RustWarden {
                     egui::Frame::NONE.inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                         ui.set_width(view.x - 28.0);
                         ui.vertical_centered(|ui| {
-                            ui.label("RustWarden is a Windows network monitor that shows live traffic per app and lets you block it with firewall rules.");
+                            ui.label("RustWarden is a network monitor that shows live traffic per app and lets you block it with firewall rules.");
                             ui.weak("Ctrl + scroll over the graph to zoom.");
                             ui.add_space(4.0);
                             egui::Frame::NONE.fill(theme::card()).stroke(egui::Stroke::new(1.0, theme::card_edge())).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
@@ -1306,7 +1306,12 @@ fn changelog(ui: &mut Ui, notes: &str) {
 fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Outcome) {
     if page_tabs(ui, &["Alert types", "Options"]) == 1 {
         group(ui, "", |c| {
-            c.row("Send alerts to the Windows event log", "Application log, source \"RustWarden\".", |ui| {
+            let (label, hint) = if cfg!(windows) {
+                ("Send alerts to the Windows event log", "Application log, source \"RustWarden\".")
+            } else {
+                ("Send alerts to the system log", "The journal: read them with \"journalctl -t RustWarden\".")
+            };
+            c.row(label, hint, |ui| {
                 crate::widgets::small_toggle(ui, &mut s.event_log);
             });
             c.enable(crate::sys::is_elevated());
@@ -1405,7 +1410,12 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Ou
                     ui.add_enabled_ui(on, |ui| {
                         ui.spacing_mut().item_spacing.y = 18.0;
                         crate::widgets::switch(ui, &mut opts.desktop, "Show desktop notification.");
-                        let log_label = if s.event_log { "Send to the Windows event log." } else { "Send to the Windows event log (switched off at the top of this page)." };
+                        let log_label = match (cfg!(windows), s.event_log) {
+                            (true, true) => "Send to the Windows event log.",
+                            (true, false) => "Send to the Windows event log (switched off at the top of this page).",
+                            (false, true) => "Send to the system log.",
+                            (false, false) => "Send to the system log (switched off on the Options tab).",
+                        };
                         crate::widgets::switch(ui, &mut opts.event_log, log_label);
                         let has_plugin = crate::plugins::wasm::manager::any_notification_plugin();
                         ui.add_enabled_ui(has_plugin, |ui| {
@@ -1571,7 +1581,7 @@ fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
         }
         1 => {
             group(ui, "Back up rules and settings", |c| {
-                c.row("Export rules and settings", "Saves the programs you have blocked, your destination rules and all your settings (the password is left out; tokens and webhook addresses stay encrypted for this Windows user) to a file, to bring back after a reinstall or when the app changes name.", |ui| {
+                c.row("Export rules and settings", "Saves the programs you have blocked, your destination rules and all your settings (the password is left out; tokens and webhook addresses stay encrypted for this user account) to a file, to bring back after a reinstall or when the app changes name.", |ui| {
                 if ui.button("Export…").clicked() {
                     *out = Outcome::ExportRules;
                 }
@@ -2321,7 +2331,7 @@ fn firewall_section(ui: &mut Ui, s: &mut Settings, live: bool, profiles: &(Vec<S
                     crate::widgets::num_field(ui, &mut s.cleanup_uninstalled_days, 1..=3650, " days");
                 });
             });
-            if live {
+            if live && cfg!(windows) {
                 group(ui, "Existing firewall rules", |c| {
                     for (label, rename, sub, body) in [
                         (
@@ -2423,11 +2433,21 @@ fn firewall_section(ui: &mut Ui, s: &mut Settings, live: bool, profiles: &(Vec<S
                 });
                 }
                 if live {
-                    c.row("Restore firewall defaults", "Deletes every Windows Firewall rule that RustWarden created (the \"RustWarden\" group) and nothing else.", |ui| {
+                    let restore_help = if cfg!(windows) {
+                        "Deletes every Windows Firewall rule that RustWarden created (the \"RustWarden\" group) and nothing else."
+                    } else {
+                        "Deletes every firewall rule that RustWarden created and nothing else."
+                    };
+                    c.row("Restore firewall defaults", restore_help, |ui| {
                         if ui.button("Restore…").clicked() {
                             *out = Outcome::Then(Confirm {
                                 title: "Restore firewall defaults?".into(),
-                                body: "This deletes every Windows Firewall rule that RustWarden created (the \"RustWarden\" group) and nothing else.".into(),
+                                body: (if cfg!(windows) {
+                                    "This deletes every Windows Firewall rule that RustWarden created (the \"RustWarden\" group) and nothing else."
+                                } else {
+                                    "This deletes every firewall rule that RustWarden created and nothing else."
+                                })
+                                .into(),
                                 yes: "Remove RustWarden rules".into(),
                                 action: ConfirmAction::RestoreDefaults,
                             });
@@ -2501,7 +2521,8 @@ fn profiles_card(ui: &mut Ui, names: &[String], active: &str, pick: &str, id: eg
                 *out = Outcome::Then(Confirm {
                     title: format!("Delete ruleset \"{pick}\"?"),
                     body: format!(
-                        "This permanently deletes the ruleset \"{pick}\" and its saved rules from Windows Firewall. It can't be undone. The active ruleset \"{active}\" and other rulesets are not touched."
+                        "This permanently deletes the ruleset \"{pick}\" and its saved rules{from}. It can't be undone. The active ruleset \"{active}\" and other rulesets are not touched.",
+                        from = if cfg!(windows) { " from Windows Firewall" } else { "" }
                     ),
                     yes: "Delete ruleset".into(),
                     action: ConfirmAction::DeleteProfile { name: pick.clone() },
@@ -2952,9 +2973,19 @@ pub fn firewall_toggle_confirm(on: bool) -> Confirm {
     Confirm {
         title: if on { "Turn RustWarden firewall on?" } else { "Turn RustWarden firewall off?" }.into(),
         body: if on {
-            "RustWarden's block rules in Windows Firewall will be switched on. Apps you blocked lose network access in the blocked direction.".into()
+            (if cfg!(windows) {
+                "RustWarden's block rules in Windows Firewall will be switched on. Apps you blocked lose network access in the blocked direction."
+            } else {
+                "RustWarden's block rules will be switched on. Apps you blocked lose network access in the blocked direction."
+            })
+            .into()
         } else {
-            "RustWarden's block rules stay saved but are switched off, so every app can use the network again. Windows Firewall itself stays as it is.".into()
+            (if cfg!(windows) {
+                "RustWarden's block rules stay saved but are switched off, so every app can use the network again. Windows Firewall itself stays as it is."
+            } else {
+                "RustWarden's block rules stay saved but are switched off, so every app can use the network again."
+            })
+            .into()
         },
         yes: if on { "Turn on" } else { "Turn off" }.into(),
         action: ConfirmAction::FirewallEnabled(on),
@@ -2978,13 +3009,13 @@ pub fn mode_confirm(mode: FirewallMode) -> Option<Confirm> {
         FirewallMode::ClickToBlock => None,
         FirewallMode::BlockAll => Some(Confirm {
             title: "Turn on Block All?".into(),
-            body: "Block All changes the Windows Firewall default for outbound connections to Block, with exceptions for RustWarden and the network basics it needs to stay usable. Almost every other program loses internet access until you switch the mode back.\n\nRustWarden restores the previous setting when you switch the mode back, when you exit, and on next start if it crashed.".into(),
+            body: (if cfg!(windows) { "Block All changes the Windows Firewall default for outbound connections to Block, with exceptions for RustWarden and the network basics it needs to stay usable. Almost every other program loses internet access until you switch the mode back.\n\nRustWarden restores the previous setting when you switch the mode back, when you exit, and on next start if it crashed." } else { "Block All blocks outgoing connections by default, with exceptions for RustWarden and the network basics it needs to stay usable. Almost every other program loses internet access until you switch the mode back.\n\nRustWarden restores the previous setting when you switch the mode back, when you exit, and on next start if it crashed." }).into(),
             yes: "Block All".into(),
             action: ConfirmAction::FirewallMode(mode),
         }),
         FirewallMode::AskToConnect => Some(Confirm {
             title: "Turn on Prompt?".into(),
-            body: "Prompt changes the Windows Firewall default for outbound connections to Block. Programs RustWarden has already seen keep their access; a new program is stopped and RustWarden asks whether to allow or block it. Windows can't pause a connection while you decide, so the program's first attempt fails and it works once you allow it and it retries.\n\nRustWarden restores the previous setting when you switch the mode back, when you exit, and on next start if it crashed.".into(),
+            body: (if cfg!(windows) { "Prompt changes the Windows Firewall default for outbound connections to Block. Programs RustWarden has already seen keep their access; a new program is stopped and RustWarden asks whether to allow or block it. Windows can't pause a connection while you decide, so the program's first attempt fails and it works once you allow it and it retries.\n\nRustWarden restores the previous setting when you switch the mode back, when you exit, and on next start if it crashed." } else { "Prompt blocks outgoing connections by default. Programs RustWarden has already seen keep their access; a new program is stopped and RustWarden asks whether to allow or block it. The system can't pause a connection while you decide, so the program's first attempt fails and it works once you allow it and it retries.\n\nRustWarden restores the previous setting when you switch the mode back, when you exit, and on next start if it crashed." }).into(),
             yes: "Prompt".into(),
             action: ConfirmAction::FirewallMode(mode),
         }),

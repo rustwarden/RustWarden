@@ -964,7 +964,7 @@ impl FwController {
             if !has_allow(&self.shared.state().fw.rules, &key)
                 && let Err(e) = self.answer(path, Answer::Allow { local: true })
             {
-                self.shared.set_note("ask", Some(StatusNote::warn(format!("Prompt couldn't allow a Windows program: {e}"))));
+                self.shared.set_note("ask", Some(StatusNote::warn(format!("Prompt couldn't allow a system program: {e}"))));
             }
             return false;
         }

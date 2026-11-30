@@ -111,10 +111,10 @@ impl Monitors {
         if let Some(old) = &self.sessions {
             let (started, ended) = diff_sessions(old, &now);
             for user in started {
-                self.alert(AlertKind::RemoteSession, &user, "started a Remote Desktop session", "");
+                self.alert(AlertKind::RemoteSession, &user, if cfg!(windows) { "started a Remote Desktop session" } else { "started a remote session" }, "");
             }
             for user in ended {
-                self.alert(AlertKind::RemoteSession, &user, "ended a Remote Desktop session", "");
+                self.alert(AlertKind::RemoteSession, &user, if cfg!(windows) { "ended a Remote Desktop session" } else { "ended a remote session" }, "");
             }
         }
         self.sessions = Some(now);

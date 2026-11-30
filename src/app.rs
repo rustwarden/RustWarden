@@ -1081,8 +1081,9 @@ Start RustWarden as administrator once: it undoes Block All automatically."
             self.dialog = Some(Dialog::Confirm(Confirm {
                 title: "Switch to Demo mode?".into(),
                 body: format!(
-                    "RustWarden has {} firewall rule(s) in Windows Firewall. They keep blocking until you remove them.\n\nRemove them now, or leave them in place?",
-                    self.protect.info.rule_count
+                    "RustWarden has {} firewall rule(s){}. They keep blocking until you remove them.\n\nRemove them now, or leave them in place?",
+                    self.protect.info.rule_count,
+                    if cfg!(windows) { " in Windows Firewall" } else { "" }
                 ),
                 yes: "Remove rules and switch".into(),
                 action: ConfirmAction::SwitchToDemo { remove_rules: true },
@@ -1549,7 +1550,12 @@ Start RustWarden as administrator once: it undoes Block All automatically."
     pub fn confirm_restore_defaults(&mut self) {
         self.dialog = Some(Dialog::Confirm(Confirm {
             title: "Restore firewall defaults?".into(),
-            body: "This deletes every Windows Firewall rule that RustWarden created (the \"RustWarden\" group) and nothing else. Rules from Windows or other programs are not touched.".into(),
+            body: (if cfg!(windows) {
+                "This deletes every Windows Firewall rule that RustWarden created (the \"RustWarden\" group) and nothing else. Rules from Windows or other programs are not touched."
+            } else {
+                "This deletes every firewall rule that RustWarden created and nothing else. Rules from other programs are not touched."
+            })
+            .into(),
             yes: "Remove RustWarden rules".into(),
             action: ConfirmAction::RestoreDefaults,
         }));

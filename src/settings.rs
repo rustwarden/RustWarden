@@ -914,7 +914,11 @@ pub mod secret {
         match seal(value) {
             Some(sealed) => s.serialize_str(&sealed),
             // Never written as plain text: the save fails (and says so) until Windows can encrypt it.
-            None => Err(serde::ser::Error::custom("Windows couldn't encrypt a saved token or webhook address, so nothing was written")),
+            None => Err(serde::ser::Error::custom(if cfg!(windows) {
+                "Windows couldn't encrypt a saved token or webhook address, so nothing was written"
+            } else {
+                "A saved token or webhook address couldn't be encrypted, so nothing was written"
+            })),
         }
     }
 

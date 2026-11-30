@@ -353,7 +353,11 @@ impl RustWarden {
                             let locked = app.locked;
                             let resp = ui.interact(chip, ui.scope_id().with(("chip", &app.key, k)), if locked { Sense::hover() } else { Sense::click() });
                             let resp = if locked {
-                                resp.on_hover_text("Windows' own program: always allowed, and its rules can't be changed here")
+                                resp.on_hover_text(if cfg!(windows) {
+                                    "Windows' own program: always allowed, and its rules can't be changed here"
+                                } else {
+                                    "Part of the system: always allowed, and its rules can't be changed here"
+                                })
                             } else {
                                 resp.on_hover_cursor(egui::CursorIcon::PointingHand)
                             };
@@ -909,7 +913,13 @@ Program rules are applied like clicking their chips on the Firewall tab. Destina
     pub(crate) fn change_mode(&mut self, mode: FirewallMode) {
         if !self.caps.mode_enabled(mode) {
             let why = match mode {
-                FirewallMode::AskToConnect => "Prompt needs administrator rights and a readable Windows Firewall.",
+                FirewallMode::AskToConnect => {
+                    if cfg!(windows) {
+                        "Prompt needs administrator rights and a readable Windows Firewall."
+                    } else {
+                        "Prompt needs RustWarden's service and a readable firewall."
+                    }
+                }
                 _ => "This firewall mode isn't available right now.",
             };
             self.notify(why);

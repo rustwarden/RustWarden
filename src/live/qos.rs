@@ -180,7 +180,7 @@ impl Qos {
             Ok(p) => p,
             Err(e) => {
                 for l in &limits {
-                    status.insert(l.id, (format!("Can't read Windows QoS policies: {e}"), true));
+                    status.insert(l.id, (format!("Can't read {}: {e}", if cfg!(windows) { "Windows QoS policies" } else { "the bandwidth limits" }), true));
                 }
                 *lock(&self.status) = status;
                 return;

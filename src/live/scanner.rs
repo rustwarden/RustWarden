@@ -436,7 +436,7 @@ fn scan(shared: &Shared, network: &NetworkInfo, adapter: &Adapter) -> Result<(),
     for f in &list {
         let mac = if f.remote { format!("ip:{}", f.ip) } else { netinfo::fmt_mac(&f.mac) };
         let vendor = if f.remote { "Other VLAN or subnet".to_owned() } else { vendor_for(&f.mac) };
-        let system = if f.is_self { "Windows (this computer)".to_owned() } else { ssdp.get(&f.ip).map(|s| ssdp_system(s)).unwrap_or_default() };
+        let system = if f.is_self { (if cfg!(windows) { "Windows (this computer)" } else { "Linux (this computer)" }).to_owned() } else { ssdp.get(&f.ip).map(|s| ssdp_system(s)).unwrap_or_default() };
         let row = DeviceRow {
             network: network.key.clone(),
             mac: mac.clone(),

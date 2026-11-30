@@ -162,7 +162,12 @@ fn offer_ping(shared: &Arc<Shared>, fw: &FwController, seen: &mut HashSet<String
     seen.insert(super::firewall::ICMP_PATH.to_owned());
     let ask = ConnectAsk {
         app: "Ping (ICMP)".into(),
-        publisher: "Windows can't say which program sent it, so this allows ping for every program.".into(),
+        publisher: (if cfg!(windows) {
+            "Windows can't say which program sent it, so this allows ping for every program."
+        } else {
+            "The system can't say which program sent it, so this allows ping for every program."
+        })
+        .into(),
         version: String::new(),
         icon: crate::data::AppIcon::Generic,
         target: remote.to_string(),
