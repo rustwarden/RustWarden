@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const KEY: &str = "qos_limits";
-const NEEDS_ADMIN: &str = "Changing bandwidth limits needs administrator rights. Use \"Restart as administrator\".";
+const NEEDS_ADMIN: &str = if crate::sys::CAN_ELEVATE { "Changing bandwidth limits needs administrator rights. Use \"Restart as administrator\"." } else { crate::sys::FIREWALL_UNAVAILABLE };
 
 pub fn load(db: &Db) -> Vec<QosLimit> {
     qos::decode_all(&db.kv_get(KEY).unwrap_or_default())
@@ -61,7 +61,7 @@ impl Qos {
 
     /// Adds the limit (id 0) or replaces the one with its id, then applies it.
     pub fn save(&self, mut limit: QosLimit) -> Result<(), String> {
-        if !self.shared.elevated {
+        if !self.shared.can_filter() {
             return Err(NEEDS_ADMIN.into());
         }
         if let Some(problem) = limit.problem() {
@@ -104,7 +104,7 @@ impl Qos {
     }
 
     pub fn remove(&self, id: u32) -> Result<(), String> {
-        if !self.shared.elevated {
+        if !self.shared.can_filter() {
             return Err(NEEDS_ADMIN.into());
         }
         let edit = lock(&self.busy);
@@ -120,7 +120,7 @@ impl Qos {
 
     /// Removes every RustWarden policy and forgets the saved limits ("Restore firewall defaults").
     pub fn remove_all(&self) -> Result<(), String> {
-        if !self.shared.elevated {
+        if !self.shared.can_filter() {
             return Err(NEEDS_ADMIN.into());
         }
         let _g = lock(&self.busy);
@@ -160,6 +160,15 @@ impl Qos {
             return;
         }
         let mut status: HashMap<u32, (String, bool)> = HashMap::new();
+        #[cfg(not(windows))]
+        {
+            *lock(&self.status) = self.through_daemon(&limits);
+            if limits.is_empty() {
+                self.applied.store(false, Ordering::Relaxed);
+            }
+            return;
+        }
+        #[cfg_attr(not(windows), allow(unreachable_code))]
         if !self.shared.elevated {
             for l in &limits {
                 status.insert(l.id, ("Needs administrator rights to apply.".into(), true));
@@ -239,6 +248,55 @@ impl Qos {
     }
 }
 
+/// The daemon's form of a limit: each chosen direction's rate, and the priority.
+#[cfg(not(windows))]
+fn daemon_limit(l: &QosLimit) -> crate::sys::shaping::Limit {
+    let down = u64::from(l.down_kbps) * 1000;
+    crate::sys::shaping::Limit {
+        name: l.policy_name(),
+        program: l.program.clone(),
+        up: if l.dir.up() { l.bits_per_second() } else { 0 },
+        down: if l.dir.down() { down } else { 0 },
+        dscp: l.priority.dscp(),
+        mark: 0,
+    }
+}
+
+#[cfg(not(windows))]
+impl Qos {
+    /// Makes the daemon's limits match the saved ones; returns each limit's state.
+    fn through_daemon(&self, limits: &[QosLimit]) -> HashMap<u32, (String, bool)> {
+        let present = match os::limits() {
+            Ok(p) => p,
+            Err(e) => return limits.iter().map(|l| (l.id, (e.clone(), true))).collect(),
+        };
+        let (mut status, mut keep) = (HashMap::new(), HashSet::new());
+        for l in limits {
+            let state = if let Some(problem) = l.problem() {
+                (problem.to_owned(), true)
+            } else if !l.enabled {
+                ("Off".to_owned(), false)
+            } else {
+                let want = daemon_limit(l);
+                let there = present.iter().any(|p| crate::sys::shaping::Limit { mark: 0, ..p.clone() } == want);
+                keep.insert(want.name.clone());
+                match if there { Ok(()) } else { os::set(&want) } {
+                    Ok(()) => (format!("Active: {}", l.rate_text(true)), false),
+                    Err(e) => (e, true),
+                }
+            };
+            status.insert(l.id, state);
+        }
+        // Limits switched off, deleted, or swapped for another program's.
+        for gone in present.iter().filter(|p| !keep.contains(&p.name)) {
+            if let Err(e) = os::remove(&gone.name) {
+                crate::applog::line("engine.log", &format!("couldn't remove the limit {}: {e}", gone.name));
+            }
+        }
+        status
+    }
+}
+
 /// Removes the listed policies that no limit wants; returns the names (with the error) that couldn't be removed.
 fn remove_orphans<'a>(present: impl Iterator<Item = &'a String>, keep: &HashSet<String>, gone: &HashSet<String>, remove: impl Fn(&str) -> Result<(), String>) -> Vec<String> {
     present.filter(|n| !keep.contains(*n) && !gone.contains(*n)).filter_map(|name| remove(name).err().map(|e| format!("{name}: {e}"))).collect()
@@ -255,6 +313,17 @@ pub fn run(shared: Arc<Shared>, qos: Arc<Qos>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_daemon_gets_only_the_chosen_directions() {
+        let mut l = QosLimit::upload(1, true, "/usr/bin/a", 800);
+        l.down_kbps = 4000;
+        let sent = daemon_limit(&l);
+        assert_eq!((sent.up, sent.down, sent.program.as_str()), (800_000, 0, "/usr/bin/a"));
+        l.dir = crate::qos::LimitDir::Both;
+        assert_eq!((daemon_limit(&l).up, daemon_limit(&l).down), (800_000, 4_000_000));
+    }
 
     #[test]
     fn saved_limits_round_trip_through_the_store() {

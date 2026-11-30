@@ -148,6 +148,10 @@ pub mod session;
 #[cfg(not(windows))]
 #[path = "linux/session.rs"]
 pub mod session;
+/// Linux only: the daemon's bandwidth limits behind `qos`.
+#[cfg(not(windows))]
+#[path = "linux/shaping.rs"]
+pub mod shaping;
 #[cfg(windows)]
 pub mod upnp;
 #[cfg(not(windows))]

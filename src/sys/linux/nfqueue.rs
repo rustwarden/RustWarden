@@ -16,6 +16,7 @@ const NLM_F_REQUEST: u16 = 1;
 const NLM_F_ACK: u16 = 4;
 const NFQA_PACKET_HDR: u16 = 1;
 const NFQA_VERDICT_HDR: u16 = 2;
+const NFQA_MARK: u16 = 3;
 const NFQA_IFINDEX_INDEV: u16 = 5;
 const NFQA_IFINDEX_OUTDEV: u16 = 6;
 const NFQA_PAYLOAD: u16 = 10;
@@ -166,14 +167,20 @@ impl Queue {
         usize::try_from(n).map_err(|_| std::io::Error::last_os_error())
     }
 
-    fn verdict(&self, id: u32, allow: bool) -> std::io::Result<()> {
+    fn verdict(&self, id: u32, allow: bool, mark: u32) -> std::io::Result<()> {
         // NF_DROP is 0 and NF_ACCEPT 1.
         let verdict = [u32::from(allow).to_be_bytes(), id.to_be_bytes()].concat();
-        self.send(&message(VERDICT, NLM_F_REQUEST, QUEUE, &[(NFQA_VERDICT_HDR, &verdict)]))
+        let mark_bytes = mark.to_be_bytes();
+        let mut attributes = vec![(NFQA_VERDICT_HDR, &verdict[..])];
+        if mark != 0 {
+            attributes.push((NFQA_MARK, &mark_bytes[..]));
+        }
+        self.send(&message(VERDICT, NLM_F_REQUEST, QUEUE, &attributes))
     }
 
-    /// Answers queued connections with `decide` until the socket fails. A packet that can't be read is let through.
-    pub fn run(mut self, mut decide: impl FnMut(&Packet) -> bool) -> Result<(), String> {
+    /// Answers queued connections with `decide` (whether to let it go, and the mark to give it, 0 for none) until the
+    /// socket fails. A packet that can't be read is let through.
+    pub fn run(mut self, mut decide: impl FnMut(&Packet) -> (bool, u32)) -> Result<(), String> {
         loop {
             let n = match self.receive() {
                 Ok(n) => n,
@@ -191,14 +198,14 @@ impl Queue {
                 if u16::from_ne_bytes(self.buf[at + 4..at + 6].try_into().unwrap_or_default()) == PACKET {
                     match packet(&self.buf[at + 20..at + len]) {
                         Some(Ok(p)) => verdicts.push((p.id, decide(&p))),
-                        Some(Err(id)) => verdicts.push((id, true)),
+                        Some(Err(id)) => verdicts.push((id, (true, 0))),
                         None => {}
                     }
                 }
                 at += (len + 3) & !3;
             }
-            for (id, allow) in verdicts {
-                self.verdict(id, allow).map_err(|e| format!("can't answer a new connection ({e})"))?;
+            for (id, (allow, mark)) in verdicts {
+                self.verdict(id, allow, mark).map_err(|e| format!("can't answer a new connection ({e})"))?;
             }
         }
     }

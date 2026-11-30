@@ -59,7 +59,7 @@ impl ProfileState {
 
 /// Sends one `fw.*` request to the daemon, which holds the rules, and reads the answer as `T`.
 fn ask<T: serde::de::DeserializeOwned>(method: &str, params: serde_json::Value) -> Result<T, String> {
-    ask_at(std::path::Path::new(crate::daemon::SOCKET), method, params)
+    ask_at(std::path::Path::new(crate::daemon::CLIENT_SOCKET), method, params)
 }
 
 fn ask_at<T: serde::de::DeserializeOwned>(socket: &std::path::Path, method: &str, params: serde_json::Value) -> Result<T, String> {

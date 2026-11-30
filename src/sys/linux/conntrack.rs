@@ -195,6 +195,56 @@ pub fn path_of(pid: u32) -> Option<String> {
     super::apps::pid_path(pid).or_else(|| starts().paths.get(&pid).map(|p| p.0.clone()))
 }
 
+const CT_NEW_REQUEST: u16 = 1 << 8;
+const CTA_MARK: u16 = 8;
+
+fn attribute(kind: u16, data: &[u8]) -> Vec<u8> {
+    let len = 4 + data.len();
+    let mut a = [(len as u16).to_ne_bytes(), kind.to_ne_bytes()].concat();
+    a.extend_from_slice(data);
+    a.resize((len + 3) & !3, 0);
+    a
+}
+
+/// The request that sets the mark of the tracked connection `f`.
+fn mark_request(f: &CtFlow, mark: u32) -> Vec<u8> {
+    const NESTED: u16 = 0x8000;
+    let (v4, mut ip) = (f.src.is_ipv4(), Vec::new());
+    for (end, kinds) in [(f.src, (1, 3)), (f.dst, (2, 4))] {
+        match end.ip() {
+            IpAddr::V4(a) => ip.extend(attribute(kinds.0, &a.octets())),
+            IpAddr::V6(a) => ip.extend(attribute(kinds.1, &a.octets())),
+        }
+    }
+    let proto = [attribute(1, &[f.proto]), attribute(2, &f.src.port().to_be_bytes()), attribute(3, &f.dst.port().to_be_bytes())].concat();
+    let tuple = [attribute(CTA_TUPLE_IP | NESTED, &ip), attribute(CTA_TUPLE_PROTO | NESTED, &proto)].concat();
+    let mut body = vec![if v4 { 2 } else { 10 }, 0, 0, 0];
+    body.extend(attribute(CTA_TUPLE_ORIG | NESTED, &tuple));
+    body.extend(attribute(CTA_MARK, &mark.to_be_bytes()));
+    let mut m = ((16 + body.len()) as u32).to_ne_bytes().to_vec();
+    m.extend(CT_NEW_REQUEST.to_ne_bytes());
+    m.extend(5u16.to_ne_bytes()); // NLM_F_REQUEST | NLM_F_ACK, without CREATE: only a connection that exists
+    m.extend([0; 8]);
+    m.extend(body);
+    m
+}
+
+/// Sets the mark of a connection already tracked. One that has just ended is left alone.
+pub fn set_mark(f: &CtFlow, mark: u32) {
+    let request = mark_request(f, mark);
+    // SAFETY: plain socket calls on an fd closed before returning; the buffers outlive each call.
+    unsafe {
+        let fd = libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, NETLINK_NETFILTER);
+        if fd >= 0 {
+            let mut reply = [0u8; 256];
+            if libc::send(fd, request.as_ptr().cast(), request.len(), 0) >= 0 {
+                libc::recv(fd, reply.as_mut_ptr().cast(), reply.len(), 0);
+            }
+            libc::close(fd);
+        }
+    }
+}
+
 /// Which process has each socket, by (protocol, local, remote).
 #[derive(Default)]
 pub struct Owners {
@@ -539,6 +589,15 @@ mod tests {
         let ev = t.events(vec![ct(99, TCP, local, remote, 10, 10)], false, &machine(), Owners::default);
         assert!(matches!(ev[..], [NetEvent::Data { pid: 777_000_001, .. }, NetEvent::Data { pid: 777_000_001, .. }]));
         assert_eq!(path_of(777_000_001).as_deref(), Some("/usr/bin/quick"));
+    }
+
+    #[test]
+    fn a_mark_request_names_the_connection() {
+        let m = mark_request(&ct(1, UDP, "10.0.0.2:40000", "1.1.1.1:53", 0, 0), 0x5257_0001);
+        assert_eq!(u32::from_ne_bytes(m[..4].try_into().unwrap()) as usize, m.len());
+        let body = &m[20..];
+        assert_eq!(tuple(attr(body, CTA_TUPLE_ORIG).unwrap()), Some((UDP, addr("10.0.0.2:40000"), addr("1.1.1.1:53"))));
+        assert_eq!(attr(body, CTA_MARK), Some(&0x5257_0001u32.to_be_bytes()[..]));
     }
 
     #[test]

@@ -335,7 +335,7 @@ struct Pushed {
 /// Reads the daemon's event stream until `stop` or the connection ends. False when it could not connect.
 fn follow_daemon(stop: &std::sync::atomic::AtomicBool, tx: &SyncSender<NetEvent>) -> bool {
     use std::io::{BufRead, BufReader, Write};
-    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(crate::daemon::SOCKET) else { return false };
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(crate::daemon::CLIENT_SOCKET) else { return false };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
     if stream.write_all(b"{\"id\":1,\"method\":\"subscribe\"}\n").is_err() {
         return false;

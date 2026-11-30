@@ -70,7 +70,7 @@ impl Subscription {
         std::thread::Builder::new()
             .name("blocked-events".into())
             .spawn(move || {
-                while !flag.load(Ordering::Relaxed) && follow(std::path::Path::new(crate::daemon::SOCKET), &flag, &tx) {
+                while !flag.load(Ordering::Relaxed) && follow(std::path::Path::new(crate::daemon::CLIENT_SOCKET), &flag, &tx) {
                     std::thread::sleep(Duration::from_secs(1));
                 }
             })

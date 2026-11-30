@@ -216,7 +216,7 @@ pub fn killable(r: &ConnRow) -> bool {
 /// Resets one connection (the application sees it drop).
 pub fn kill(r: &ConnRow) -> Result<(), String> {
     let params = serde_json::json!({ "proto": 6, "local": r.local, "remote": r.remote });
-    crate::daemon::request(std::path::Path::new(crate::daemon::SOCKET), "conn.kill", params).map(|_| ())
+    crate::daemon::request(std::path::Path::new(crate::daemon::CLIENT_SOCKET), "conn.kill", params).map(|_| ())
 }
 
 const SOCK_DESTROY: u16 = 21;

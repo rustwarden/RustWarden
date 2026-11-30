@@ -504,6 +504,8 @@ impl RustWarden {
         let (mut save, mut remove) = (None, None);
         let limits = self.backend.qos_limits();
         let driver = crate::driver::in_use(&self.settings);
+        // Both directions: through the driver on Windows, and always on Linux.
+        let both = driver || !crate::sys::CAN_ELEVATE;
         let apps: Vec<(String, String, crate::data::AppIcon)> = self.protect.apps.iter().filter(|a| !a.path.is_empty() && !a.locked).map(|a| (a.name.clone(), a.path.clone(), a.icon)).collect();
         let program_name = |path: &str| if path.is_empty() { "Pick a program".to_owned() } else { crate::live::apps::file_name(path).to_owned() };
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
@@ -516,7 +518,7 @@ impl RustWarden {
                     ui.horizontal_top(|ui| {
                         let (icon, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
                         crate::icons::paint(ui.painter(), crate::icons::Icon::Info, icon, theme::accent_text());
-                        let intro = if driver { "Cap how fast a program can upload, download or both, each with its own rate. In Driver mode the WinDivert driver enforces the cap, which also works over a VPN. You can also simulate a bad connection for a program: add delay and packet loss (with or without a cap), which switches itself off after 30 minutes. If the driver isn't ready, uploads fall back to a Windows QoS policy and downloads show why they aren't limited. Limits need administrator rights and \"Restore firewall defaults\" removes them all." } else { "Cap how fast a program can upload. Windows enforces the cap itself with a QoS policy, so nothing extra runs and no driver is installed. Only uploads can be limited: Windows has no way to cap downloads. Limits need administrator rights, are named \"RustWarden QoS\", and \"Restore firewall defaults\" removes them all." };
+                        let intro = if !crate::sys::CAN_ELEVATE { "Cap how fast a program can upload, download or both, each with its own rate. RustWarden's service drops what goes over the rate, so the program slows down to it. A priority marks the program's packets for routers that honour it. \"Restore firewall defaults\" removes every limit." } else if driver { "Cap how fast a program can upload, download or both, each with its own rate. In Driver mode the WinDivert driver enforces the cap, which also works over a VPN. You can also simulate a bad connection for a program: add delay and packet loss (with or without a cap), which switches itself off after 30 minutes. If the driver isn't ready, uploads fall back to a Windows QoS policy and downloads show why they aren't limited. Limits need administrator rights and \"Restore firewall defaults\" removes them all." } else { "Cap how fast a program can upload. Windows enforces the cap itself with a QoS policy, so nothing extra runs and no driver is installed. Only uploads can be limited: Windows has no way to cap downloads. Limits need administrator rights, are named \"RustWarden QoS\", and \"Restore firewall defaults\" removes them all." };
                         ui.add(egui::Label::new(egui::RichText::new(intro).font(theme::font(14.0)).color(theme::text())).wrap());
                     });
                 });
@@ -541,12 +543,12 @@ impl RustWarden {
                                 });
                             });
                         });
-                        if driver {
+                        if both {
                             labelled(ui, "Direction", |ui| {
                                 crate::widgets::dropdown(ui, None, &mut d.dir, &crate::qos::LimitDir::ALL, |m| m.label().into(), 150.0);
                             });
                         }
-                        if !driver || d.dir.up() {
+                        if !both || d.dir.up() {
                             labelled(ui, "Upload limit", |ui| {
                                 ui.add(egui::TextEdit::singleline(&mut d.value).hint_text("5").font(theme::font(14.0)).margin(egui::Margin::symmetric(10, 8)).desired_width(90.0));
                             });
@@ -554,7 +556,7 @@ impl RustWarden {
                                 crate::widgets::dropdown(ui, None, &mut d.unit, &["Kbps", "Mbps"], |u| (*u).into(), 100.0);
                             });
                         }
-                        if driver && d.dir.down() {
+                        if both && d.dir.down() {
                             labelled(ui, "Download limit", |ui| {
                                 ui.add(egui::TextEdit::singleline(&mut d.down_value).hint_text("20").font(theme::font(14.0)).margin(egui::Margin::symmetric(10, 8)).desired_width(90.0));
                             });
@@ -576,7 +578,7 @@ impl RustWarden {
                         labelled(ui, " ", |ui| {
                             if crate::widgets::pill_button(ui, None, "Set limit", false, 90.0).clicked() {
                                 let rate = |text: &str, unit: &str| text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).map(|v| (v * if unit == "Mbps" { 1000.0 } else { 1.0 }).round().min(f64::from(u32::MAX)) as u32);
-                                let dir = if driver { d.dir } else { crate::qos::LimitDir::Up };
+                                let dir = if both { d.dir } else { crate::qos::LimitDir::Up };
                                 let (up, down) = (rate(&d.value, d.unit), rate(&d.down_value, d.down_unit));
                                 let whole = |t: &str| if t.trim().is_empty() { Some(0) } else { t.trim().parse::<u32>().ok() };
                                 let (delay, loss) = if driver { (whole(&d.delay), whole(&d.loss)) } else { (Some(0), Some(0)) };
@@ -623,7 +625,7 @@ impl RustWarden {
                     crate::widgets::column_handles(ui, "qos_resize", head, &mut cols, 64.0 / w, 1.0 - 120.0 / w);
                     let p = ui.painter();
                     let xs = [64.0, cols[0] * w, cols[1] * w];
-                    for (x, title) in [(16.0, "ON"), (xs[0], "PROGRAM"), (xs[1], if driver { "LIMIT" } else { "UPLOAD LIMIT" }), (xs[2], "STATUS")] {
+                    for (x, title) in [(16.0, "ON"), (xs[0], "PROGRAM"), (xs[1], if both { "LIMIT" } else { "UPLOAD LIMIT" }), (xs[2], "STATUS")] {
                         p.text(egui::pos2(head.left() + x, head.center().y), egui::Align2::LEFT_CENTER, title, theme::font(12.5), theme::text_dim());
                     }
                     if limits.is_empty() {
@@ -644,7 +646,7 @@ impl RustWarden {
                             crate::widgets::text_fit(p, egui::pos2(r.left() + x, cy), egui::Align2::LEFT_CENTER, text, theme::font(14.0), color, (to - x - 12.0).max(20.0));
                         };
                         cell(xs[0], xs[1], v.limit.exe_name(), theme::text());
-                        cell(xs[1], xs[2], &v.limit.rate_text(driver), theme::text());
+                        cell(xs[1], xs[2], &v.limit.rate_text(both), theme::text());
                         cell(xs[2], w - 120.0, &v.status, if v.problem { theme::red() } else { theme::text_dim() });
                         let mut on = v.limit.enabled;
                         if super::row_in(ui, egui::Rect::from_min_size(egui::pos2(r.left() + 16.0, cy - 12.0), egui::vec2(44.0, 24.0)), |ui| crate::widgets::small_toggle(ui, &mut on)).clicked() {

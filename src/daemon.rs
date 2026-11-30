@@ -15,6 +15,7 @@ use crate::sys::etw::NetEvent;
 use crate::sys::fwengine::{Conn, Store};
 use crate::sys::names::{self, Log};
 use crate::sys::nfqueue::Queue;
+use crate::sys::shaping::Limits;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -25,6 +26,8 @@ use std::time::{Duration, Instant};
 
 pub const SOCKET_DIR: &str = "/run/rustwarden";
 pub const SOCKET: &str = "/run/rustwarden/rustwarden.sock";
+/// Where the window looks for the daemon. Tests look nowhere, so that none of them can change a real daemon's rules.
+pub const CLIENT_SOCKET: &str = if cfg!(test) { "/nonexistent/rustwarden.sock" } else { SOCKET };
 /// Bumped when the messages change incompatibly, so an old window and a new daemon (or the reverse) say so.
 pub const PROTOCOL: u32 = 1;
 /// Groups whose members may use the daemon, besides root.
@@ -187,6 +190,20 @@ fn end_blocked(rules: &Store) {
     }
 }
 
+/// Puts the connections these programs already have under (or out from under) their limits.
+fn mark_open_connections(limits: &Limits, programs: &[String]) {
+    let Ok(flows) = conntrack::dump() else { return };
+    let owners = conntrack::Owners::read();
+    for f in flows {
+        // Whichever end is a socket on this machine.
+        let pid = Some(owners.pid(f.proto, f.src, f.dst)).filter(|p| *p != 0).unwrap_or_else(|| owners.pid(f.proto, f.reply_src, f.src));
+        let Some(program) = (pid != 0).then(|| conntrack::path_of(pid)).flatten() else { continue };
+        if programs.contains(&program) {
+            conntrack::set_mark(&f, limits.mark_of(&program));
+        }
+    }
+}
+
 /// Ends one connection the window named.
 fn kill_connection(params: &Value) -> Result<Value, String> {
     let address = |key: &str| serde_json::from_value::<std::net::SocketAddr>(params[key].clone()).map_err(|_| format!("'{key}' is missing"));
@@ -197,6 +214,7 @@ fn kill_connection(params: &Value) -> Result<Value, String> {
 #[derive(Clone)]
 struct Firewall {
     rules: Arc<Mutex<Result<Store, String>>>,
+    limits: Arc<Mutex<Result<Limits, String>>>,
 }
 
 impl Firewall {
@@ -209,6 +227,19 @@ impl Firewall {
         }
         if FIREWALL_CHANGES.contains(&method) {
             conntrack::nft(&store.nft_script(conntrack::TABLE)).map_err(|e| format!("The rule is saved but couldn't be fully applied: {e}"))?;
+        }
+        Ok(reply)
+    }
+
+    fn limit(&self, method: &str, params: &Value) -> Result<Value, String> {
+        let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
+        let store = limits.as_mut().map_err(|e| e.clone())?;
+        let (reply, changed) = store.call(method, params)?;
+        if method != "qos.list" {
+            conntrack::nft(&store.nft_script(conntrack::TABLE)).map_err(|e| format!("The limit is saved but couldn't be applied: {e}"))?;
+            if !changed.is_empty() {
+                mark_open_connections(store, &changed);
+            }
         }
         Ok(reply)
     }
@@ -226,9 +257,13 @@ impl Firewall {
             let conn = Conn { outbound: p.outbound, program: program.as_deref(), proto: p.proto, local: p.local, remote: p.remote, interface: interface.as_deref() };
             let allowed = self.rules.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(true, |s| s.allows(&conn));
             if !allowed && p.outbound {
-                hub.publish("blocked", json!({ "app": program.unwrap_or_default(), "remote": p.remote.ip(), "proto": p.proto }));
+                hub.publish("blocked", json!({ "app": program.clone().unwrap_or_default(), "remote": p.remote.ip(), "proto": p.proto }));
             }
-            allowed
+            let mark = match (&program, self.limits.lock().unwrap_or_else(|e| e.into_inner()).as_ref()) {
+                (Some(path), Ok(limits)) => limits.mark_of(path),
+                _ => 0,
+            };
+            (allowed, mark)
         })
     }
 }
@@ -243,6 +278,7 @@ fn interface_name(index: u32) -> Option<String> {
 fn start_firewall(hub: Arc<Hub>) -> Firewall {
     let path = crate::settings::admin_dir().join("firewall.json");
     // The queue is taken before the rules that fill it are added.
+    let limits = Limits::load(&crate::settings::admin_dir().join("limits.json"));
     let ready = Store::load(&path).and_then(|store| {
         let queue = Queue::bind()?;
         // Every new connection is looked at, with or without rules: that is when its program can still be named.
@@ -252,7 +288,11 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
     });
     match ready {
         Ok((store, queue)) => {
-            let firewall = Firewall { rules: Arc::new(Mutex::new(Ok(store))) };
+            let limits = limits.and_then(|l| conntrack::nft(&l.nft_script(conntrack::TABLE)).map(|()| l));
+            if let Err(e) = &limits {
+                eprintln!("no bandwidth limits: {e}");
+            }
+            let firewall = Firewall { rules: Arc::new(Mutex::new(Ok(store))), limits: Arc::new(Mutex::new(limits)) };
             let watcher = firewall.clone();
             let _ = std::thread::Builder::new().name("firewall".into()).spawn(move || {
                 if let Err(e) = watcher.watch(queue, &hub) {
@@ -264,7 +304,7 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
         }
         Err(e) => {
             eprintln!("no firewall: {e}");
-            Firewall { rules: Arc::new(Mutex::new(Err(e))) }
+            Firewall { rules: Arc::new(Mutex::new(Err(e.clone()))), limits: Arc::new(Mutex::new(Err(e))) }
         }
     }
 }
@@ -406,6 +446,7 @@ pub fn run() -> i32 {
     let handler: Handler = Arc::new(move |method, params| match method {
         "conn.kill" => kill_connection(params),
         m if m.starts_with("fw.") => firewall.call(m, params),
+        m if m.starts_with("qos.") => firewall.limit(m, params),
         m => handle(m, params),
     });
     serve(listener, hub, handler, is_admin);
