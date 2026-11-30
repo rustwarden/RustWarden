@@ -247,6 +247,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn only_our_helpers_are_recognised() {
         let root = r"C:\Windows";
         assert_eq!(helper_path(Path::new("curl.exe"), root).as_deref(), Some(r"C:\Windows\System32\curl.exe"));

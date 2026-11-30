@@ -446,7 +446,8 @@ mod tests {
     #[test]
     fn this_process_has_a_parent_name() {
         // The test runner was started by something (cargo, a shell, Explorer), so a parent name exists.
-        assert!(parent_name(std::process::id()).is_some_and(|p| p.to_lowercase().ends_with(".exe")));
+        let name = parent_name(std::process::id());
+        assert!(name.is_some_and(|p| !p.is_empty() && (!cfg!(windows) || p.to_lowercase().ends_with(".exe"))));
     }
 
     #[test]

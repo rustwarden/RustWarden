@@ -27,8 +27,21 @@ pub fn has_valid_embedded_signature(_path: &str) -> bool {
     false
 }
 
-pub fn hash_file(_path: &str) -> String {
-    String::new()
+/// SHA-256 of the file as lower-case hex; empty when it can't be read.
+pub fn hash_file(path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return String::new(),
+        }
+    }
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn file_icon_rgba(_path: &str) -> Option<(Vec<u8>, usize)> {
