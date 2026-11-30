@@ -110,7 +110,12 @@ without checking with the user, and pull before pushing. Finding 2 is wrong for 
   (open ones carry on), no ct mark fast path, refused connections time out, fail-open when the daemon stops, service rules match nothing.
   Not tried live: default block (Prompt, Block All), incoming rules, the window's controls.
 - Also done: change monitors, theme and accent, ping, start at login and single instance (step 5 except the systemd unit), file dialogs.
-- Next: steps 3, 4, 6 to 11.
+- Since then, checked live: every new connection passes the daemon (with or without rules) so short-lived and other users' programs are
+  named (`proc` events); program-less block rules also judge every packet (`static_in`/`static_out`), so they stop open connections.
+  `sudo` runs of the daemon: stop with `sudo pkill -INT -f '^\./target/debug/rustwarden --daemon'` (cleans up).
+- Step 3 partly: the kill switch and P2P guard reach the daemon and the WireGuard mark is let out; **not tried with a real VPN**.
+- Next: step 4 (limits), 6 (hide what can't work: Driver mode, Windows extras, Defender, services), 7 to 9 (.deb with the daemon's systemd
+  unit, AppArmor, release workflow), 10, 11.
 
 1. **Conntrack accounting in the daemon** (replaces sock_diag byte counts in the daemon path; keep sock_diag as the unprivileged fallback).
    Poll `/proc/net/nf_conntrack` every ~1 s, per-flow delta keyed by (proto, original tuple). Local end = an address of this machine (netinfo adapters);
