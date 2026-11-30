@@ -113,7 +113,13 @@ pub fn sweep_targets(ip: Ipv4Addr, prefix: u8) -> Result<Vec<Ipv4Addr>, String> 
 #[cfg(not(windows))]
 fn ping(target: Ipv4Addr, timeout_ms: u32) -> bool {
     let secs = timeout_ms.div_ceil(1000).max(1).to_string();
-    std::process::Command::new("ping").args(["-n", "-c", "1", "-W", &secs, &target.to_string()]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    std::process::Command::new("ping")
+        .args(["-n", "-c", "1", "-W", &secs, &target.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[cfg(windows)]
@@ -212,7 +218,9 @@ pub fn reverse_dns(ip: Ipv4Addr) -> Option<String> {
     let sa = libc::sockaddr_in { sin_family: libc::AF_INET as libc::sa_family_t, sin_port: 0, sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(ip.octets()) }, sin_zero: [0; 8] };
     let mut host = [0 as libc::c_char; 256];
     // SAFETY: `sa` and `host` outlive the call and the lengths passed are their real sizes.
-    let rc = unsafe { libc::getnameinfo((&raw const sa).cast(), size_of::<libc::sockaddr_in>() as libc::socklen_t, host.as_mut_ptr(), host.len() as libc::socklen_t, std::ptr::null_mut(), 0, libc::NI_NAMEREQD) };
+    let rc = unsafe {
+        libc::getnameinfo((&raw const sa).cast(), size_of::<libc::sockaddr_in>() as libc::socklen_t, host.as_mut_ptr(), host.len() as libc::socklen_t, std::ptr::null_mut(), 0, libc::NI_NAMEREQD)
+    };
     if rc != 0 {
         return None;
     }

@@ -200,7 +200,8 @@ pub fn adapters() -> Result<Vec<Adapter>, String> {
         let up = flags & 1 != 0 && !matches!(state.as_str(), "down" | "lowerlayerdown" | "notpresent");
         let tunnel = !loopback && is_tunnel_kind(&name, arphrd, &devtype);
         let mac = parse_mac(&read(p.join("address")).unwrap_or_default());
-        let mut gateways: Vec<IpAddr> = routes4.iter().filter(|r| r.iface == name && r.flags & RTF_UP != 0 && r.flags & RTF_GATEWAY != 0 && r.dest.is_unspecified()).map(|r| IpAddr::V4(r.gateway)).collect();
+        let mut gateways: Vec<IpAddr> =
+            routes4.iter().filter(|r| r.iface == name && r.flags & RTF_UP != 0 && r.flags & RTF_GATEWAY != 0 && r.dest.is_unspecified()).map(|r| IpAddr::V4(r.gateway)).collect();
         gateways.extend(routes6.iter().filter(|r| r.3 == name && r.1 == 0 && !r.2.is_unspecified()).map(|r| IpAddr::V6(r.2)));
         let mut servers = dns.remove(&name).unwrap_or_default();
         if servers.is_empty() && !gateways.is_empty() && !fallback.is_empty() {
@@ -246,7 +247,8 @@ pub fn neighbors() -> Result<Vec<Neighbor>, String> {
 /// Single-address routes (VPN servers) with the interface index they use.
 pub fn host_routes() -> Result<Vec<(IpAddr, u32)>, String> {
     let r4 = parse_route4(&std::fs::read_to_string("/proc/net/route").map_err(|e| format!("can't read the routes ({e})"))?);
-    let mut out: Vec<(IpAddr, u32)> = r4.iter().filter(|r| r.flags & RTF_UP != 0 && r.mask == Ipv4Addr::BROADCAST && !r.dest.is_unspecified()).map(|r| (IpAddr::V4(r.dest), if_index_of(&r.iface))).collect();
+    let mut out: Vec<(IpAddr, u32)> =
+        r4.iter().filter(|r| r.flags & RTF_UP != 0 && r.mask == Ipv4Addr::BROADCAST && !r.dest.is_unspecified()).map(|r| (IpAddr::V4(r.dest), if_index_of(&r.iface))).collect();
     if let Some(text) = read("/proc/net/ipv6_route") {
         out.extend(parse_route6(&text).into_iter().filter(|r| r.1 == 128).map(|r| (IpAddr::V6(r.0), if_index_of(&r.3))));
     }

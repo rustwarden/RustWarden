@@ -221,7 +221,17 @@ pub mod sockdiag {
             }
             let d = seen.expect("client socket in the dump");
             assert!(d.sent >= 10_000, "sent {}", d.sent);
-            assert_eq!(d.inode, std::fs::read_link(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&c))).unwrap().to_str().unwrap().trim_start_matches("socket:[").trim_end_matches(']').parse::<u64>().unwrap());
+            assert_eq!(
+                d.inode,
+                std::fs::read_link(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&c)))
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .trim_start_matches("socket:[")
+                    .trim_end_matches(']')
+                    .parse::<u64>()
+                    .unwrap()
+            );
             let server = dump().unwrap().into_iter().find(|d| d.local == c.peer_addr().unwrap()).expect("server socket");
             assert!(server.received >= 10_000);
         }

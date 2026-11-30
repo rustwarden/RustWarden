@@ -74,6 +74,10 @@ impl Tray {
 
 /// The tray on Linux: the desktop shows its own menu (StatusNotifier / AppIndicator), and the icon library needs a GTK
 /// event loop, which winit doesn't run, so the icon lives on a thread of its own.
+/// A menu label and the action it runs.
+#[cfg(not(windows))]
+type MenuEntry = (&'static str, fn() -> crate::ui::TrayAct);
+
 #[cfg(not(windows))]
 pub struct Tray {
     badge: std::sync::mpsc::Sender<bool>,
@@ -99,7 +103,7 @@ impl Tray {
                     return;
                 }
                 let menu = Menu::new();
-                let entries: [(&str, fn() -> TrayAct); 6] = [
+                let entries: [MenuEntry; 6] = [
                     ("Show or hide RustWarden", || TrayAct::Toggle),
                     ("Alerts", || TrayAct::Alerts),
                     ("Settings", || TrayAct::Settings),

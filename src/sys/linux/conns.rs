@@ -185,11 +185,7 @@ fn has_remote(s: &Sock) -> bool {
 /// Connections that have a remote end (connected or connecting). Listeners are skipped.
 pub fn tcp() -> Result<Vec<Conn>, String> {
     let owners = owners();
-    Ok(all_sockets()
-        .into_iter()
-        .filter(|s| s.state == 1 || s.state == 2)
-        .map(|s| Conn { pid: owners.get(&s.inode).copied().unwrap_or(0), remote: s.remote.ip(), established: s.state == 1 })
-        .collect())
+    Ok(all_sockets().into_iter().filter(|s| s.state == 1 || s.state == 2).map(|s| Conn { pid: owners.get(&s.inode).copied().unwrap_or(0), remote: s.remote.ip(), established: s.state == 1 }).collect())
 }
 
 /// A TCP port a process is listening on.

@@ -115,7 +115,9 @@ impl Pdh {
             });
             let name = std::fs::read_link(e.path().join("exe")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or(comm);
             let (cpu, wrote, io) = match self.procs.get(&pid) {
-                Some(&(pt, pr, pw)) if total_delta > 0 => (ticks.saturating_sub(pt) as f64 / total_delta as f64 * 100.0, wr.saturating_sub(pw) as f64 / secs, (rd.saturating_sub(pr) + wr.saturating_sub(pw)) as f64 / secs),
+                Some(&(pt, pr, pw)) if total_delta > 0 => {
+                    (ticks.saturating_sub(pt) as f64 / total_delta as f64 * 100.0, wr.saturating_sub(pw) as f64 / secs, (rd.saturating_sub(pr) + wr.saturating_sub(pw)) as f64 / secs)
+                }
                 _ => (0.0, 0.0, 0.0),
             };
             seen.insert(pid, (ticks, rd, wr));
