@@ -133,6 +133,49 @@ Commits on the branch (newest last): platform seam; secrets+hash+tests; adapters
 - Report: what fails under AppArmor, which popups misbehave on GNOME/Wayland, tray behaviour, `systemctl`/journal output, anything the sandbox couldn't show.
 - `aa-status`, `loginctl show-session`, `echo $XDG_SESSION_TYPE` for the record.
 
+## VM results: Ubuntu 26.04.1, 2026-11-30 (code at `35d0616`)
+
+GNOME Shell 50.1, Wayland, VMware, AppArmor enabled, `kernel.apparmor_restrict_unprivileged_userns=1`.
+
+**Build and tests**
+- Ubuntu's default rustc 1.93.1 can't build: `wasmtime` 50.0.1 needs 1.97. Rustup stable 1.100.1 works (apt also offers `rustc-1.97`, not tried).
+  Installing Ubuntu's `rustup` package removes `rustc`/`cargo`. The `.deb` build must pin a new enough toolchain.
+- `cargo test`: 506 passed, 0 failed, 2 ignored. The alerts test from finding 10 did not fail in this run. 17 non-empty WASM plugins built.
+- `cargo fmt --check` and `cargo clippy --all-targets` exit 0. Build warnings include unused dependencies `wry` and `tao` on Linux.
+
+**Bugs**
+1. **The window never uses the daemon.** `src/live/traffic.rs:524` starts `EtwSession` only when `shared.elevated`. The window runs as the user,
+   so neither the daemon stream nor the local `sock_diag` fallback starts. Observed: daemon listening, app running, zero connections to its socket.
+   Likely fix: always start it on non-Windows.
+2. (Seen by the user) The "not running as administrator" warning shows, and "Restart as administrator" says it isn't supported on Linux
+   (`sys/linux/base.rs`). Breaks the parity rule. The same `elevated` flag gates firewall modes; audit the other `elevated` / `is_elevated()` uses.
+3. (Seen by the user) **The X button and tray Show/hide do nothing.** winit 0.30.13 on Wayland ignores `set_visible`, un-minimising and
+   `focus_window`. The close handler in `src/app.rs` cancels the close and then only calls `show_window(false)`. Minimise alone can't fix it,
+   because the tray couldn't restore the window; hiding to the tray needs another design (closing the window while the process stays, for example).
+4. (Seen by the user) **No icon in the dock.** Likely cause: no app id is set on the viewport and the repo has no `.desktop` file or installed
+   icon, which is what GNOME on Wayland uses.
+5. (Seen by the user) **The window is see-through; it should be opaque on Linux.** `main.rs` sets `with_transparent(true)`, `app.rs`
+   `clear_color` returns zero alpha and the theme's acrylic setting lowers surface alpha, but there is no Windows backdrop behind it.
+   Make it opaque on Linux and hide the acrylic/Mica settings there.
+
+**Daemon** (`sudo`, run by hand): listens, `ping` and unknown-method replies are right, `subscribe` attributed a 5,000,000 byte loopback transfer
+to the correct pid. It reported 5,000,001 sent (probably the SYN counted in `bytes_acked`). Not tested: refusal of a non-admin, start under systemd.
+
+**AppArmor:** no profiles exist in the repo, so there is nothing to enforce yet. The app ran `unconfined` and the kernel log showed no `DENIED` for it.
+The userns restriction was not exercised (`webview` is a stub).
+Test trap: processes started from the Claude desktop app inherit its `claude-desktop (unconfined)` label, which grants `userns`.
+Launch with `systemd-run --user` for a representative run (the app was; the daemon was not).
+
+**Wayland and tray**
+- The app starts and holds Wayland connections. With `DISPLAY` set it also holds one Xwayland connection (source not identified);
+  with `DISPLAY` unset it keeps running with no X11 socket.
+- The tray item registers with GNOME's StatusNotifier watcher. libayatana-appindicator logs a deprecation warning.
+- `secret.key` is created with mode 0600.
+
+**Seen by the user on screen:** the tray icon appears; traffic looks right so far.
+
+**Not checked:** popups, the other tray menu entries, adapters and connections table, saving a token in Settings, VPN/PIA (not installed).
+
 ## Useful commands
 
 - Screenshots without a display: `RUSTWARDEN_SHOTS=<dir> xvfb-run -a ./target/debug/rustwarden` (HOME set to a temp dir; `LIBGL_ALWAYS_SOFTWARE=1`).
