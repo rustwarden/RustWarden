@@ -161,7 +161,7 @@ fn all_sockets() -> Vec<Sock> {
 }
 
 /// Which process owns each socket inode. Other users' processes are only visible as root.
-fn owners() -> HashMap<u64, u32> {
+pub fn owners() -> HashMap<u64, u32> {
     let mut map = HashMap::new();
     let Ok(procs) = std::fs::read_dir("/proc") else { return map };
     for p in procs.flatten() {
