@@ -1500,7 +1500,8 @@ Start RustWarden as administrator once: it undoes Block All automatically."
         right -= 46.0;
         let next = self.settings.next_theme_choice();
         let sun_resp = ui.interact(sun, Id::unique("theme_btn"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(match next {
-            None => "Follow the Windows theme",
+            None if cfg!(windows) => "Follow the Windows theme",
+            None => "Follow the system theme",
             Some(crate::settings::Theme::Light) => "Switch to the light theme",
             Some(crate::settings::Theme::Dark) => "Switch to the dark theme",
         });

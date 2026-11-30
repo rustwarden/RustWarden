@@ -1775,8 +1775,12 @@ fn personalise_section(ui: &mut Ui, s: &mut Settings) {
         0 => {
             group(ui, "", |c| {
                 c.row(
-                    "Follow the Windows theme",
-                    "Switches between light and dark by itself when Windows does (Windows Settings > Personalisation > Colours). Turn it off to choose a theme here.",
+                    if cfg!(windows) { "Follow the Windows theme" } else { "Follow the system theme" },
+                    if cfg!(windows) {
+                        "Switches between light and dark by itself when Windows does (Windows Settings > Personalisation > Colours). Turn it off to choose a theme here."
+                    } else {
+                        "Switches between light and dark by itself when the desktop does (Settings > Appearance). Turn it off to choose a theme here."
+                    },
                     |ui| {
                         crate::widgets::small_toggle(ui, &mut s.follow_windows_theme);
                     },
@@ -1795,7 +1799,12 @@ fn personalise_section(ui: &mut Ui, s: &mut Settings) {
                         crate::widgets::slider(ui, &mut s.acrylic, 0.0..=1.0, 0.01, |v| format!("{:.0}%", v * 100.0));
                     });
                 }
-                c.row("Use Windows accent colour", "Follows the accent colour set in Windows, and changes with it.", |ui| {
+                let (accent_label, accent_help) = if cfg!(windows) {
+                    ("Use Windows accent colour", "Follows the accent colour set in Windows, and changes with it.")
+                } else {
+                    ("Use the system accent colour", "Follows the accent colour set in the desktop's Appearance settings, and changes with it.")
+                };
+                c.row(accent_label, accent_help, |ui| {
                     crate::widgets::small_toggle(ui, &mut s.accent_windows);
                 });
                 c.enable(!s.accent_windows);
