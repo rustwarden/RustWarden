@@ -11,7 +11,9 @@
 //! only root and members of an administrator group get an answer, like Windows' "Run as administrator".
 
 use crate::sys::conntrack;
+use crate::sys::etw::NetEvent;
 use crate::sys::fwengine::{Conn, Store};
+use crate::sys::names::{self, Log};
 use crate::sys::nfqueue::Queue;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -243,9 +245,46 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
     }
 }
 
+/// Publishes the host names seen in DNS answers and new HTTPS connections. Ends only on failure.
+fn watch_names(log: Log, hub: &Hub) -> Result<(), String> {
+    let mut reader = names::Reader::default();
+    log.run(|packet| {
+        let mut owner = |proto, local, remote| {
+            // Noted when the connection started; read from the system for one older than the daemon.
+            let pid = Some(conntrack::Owners::default().pid(proto, local, remote)).filter(|p| *p != 0).unwrap_or_else(|| conntrack::Owners::read().pid(proto, local, remote));
+            (pid, (pid != 0).then(|| conntrack::path_of(pid)).flatten())
+        };
+        let Some((event, path)) = reader.read(packet, &mut owner) else { return };
+        if let (NetEvent::Dns { pid, .. } | NetEvent::Sni { pid, .. }, Some(path)) = (&event, path)
+            && *pid != 0
+        {
+            hub.publish("proc", json!({ "pid": pid, "path": path }));
+        }
+        if let Ok(data) = serde_json::to_value(&event) {
+            hub.publish("net", data);
+        }
+    })
+}
+
+/// Starts reading host names. Without it traffic is still counted, so a failure is only reported.
+fn start_names(hub: Arc<Hub>) {
+    // After the byte accounting is on, which one of the rules depends on.
+    let ready = Log::bind().and_then(|log| conntrack::nft(&names::nft_script(conntrack::TABLE)).map(|()| log));
+    match ready {
+        Ok(log) => {
+            let _ = std::thread::Builder::new().name("names".into()).spawn(move || {
+                if let Err(e) = watch_names(log, &hub) {
+                    eprintln!("{e}");
+                }
+            });
+        }
+        Err(e) => eprintln!("no host names: {e}"),
+    }
+}
+
 /// Publishes every program's traffic: from connection tracking (TCP and UDP), or from the TCP sockets' own counters
 /// if the kernel won't give that.
-fn account(hub: &Hub) {
+fn account(hub: &Arc<Hub>) {
     let stop = std::sync::atomic::AtomicBool::new(false);
     // When each process's program was last sent: the window can't read it for other users' processes.
     let mut told = std::collections::HashMap::<u32, Instant>::new();
@@ -267,6 +306,7 @@ fn account(hub: &Hub) {
     };
     if let Err(e) = crate::sys::conntrack::enable().and_then(|()| {
         eprintln!("counting traffic from connection tracking");
+        start_names(hub.clone());
         crate::sys::conntrack::run_accounting(&stop, &mut publish)
     }) {
         crate::sys::conntrack::disable();

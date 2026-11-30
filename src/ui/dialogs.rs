@@ -1922,11 +1922,13 @@ fn general_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
                 c.row("Hardware history", "How long Live mode keeps hardware history (CPU, memory, disk, GPU).", |ui| {
                     crate::widgets::num_field(ui, &mut s.hardware_history_hours, 1..=24 * 30, " hours");
                 });
-                c.enable(crate::sys::is_elevated());
+                // On Linux the daemon reads the lookups, whatever rights the window has.
+                let dns = !crate::sys::CAN_ELEVATE || crate::sys::is_elevated();
+                c.enable(dns);
                 c.row("DNS log", "Logs each program's DNS lookups (Network > DNS Log).", |ui| {
                     crate::widgets::small_toggle(ui, &mut s.dns_log);
                 });
-                c.enable(crate::sys::is_elevated() && s.dns_log);
+                c.enable(dns && s.dns_log);
                 c.row("DNS log history", "How long the DNS log is kept. It stays on this PC; programs hidden in Settings > Privacy are left out.", |ui| {
                     crate::widgets::num_field(ui, &mut s.dns_retention_days, 1..=365, " days");
                 });

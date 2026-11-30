@@ -73,7 +73,7 @@ fn headers(p: &[u8]) -> Option<(u8, SocketAddr, SocketAddr)> {
     Some((proto, SocketAddr::new(src, sport), SocketAddr::new(dst, dport)))
 }
 
-fn attrs(b: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
+pub fn attrs(b: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let len = usize::from(u16::from_ne_bytes(b.get(at..at + 2)?.try_into().ok()?));
@@ -100,11 +100,11 @@ fn packet(body: &[u8]) -> Option<Result<Packet, u32>> {
     Some(read.ok_or(id))
 }
 
-/// A netlink message for the queue: header, `nfgenmsg` naming the queue, then attributes.
-fn message(kind: u16, flags: u16, attributes: &[(u16, &[u8])]) -> Vec<u8> {
+/// A netfilter netlink message: header, `nfgenmsg` naming the queue or log group, then attributes.
+pub fn message(kind: u16, flags: u16, resource: u16, attributes: &[(u16, &[u8])]) -> Vec<u8> {
     let mut m = vec![0u8; 16];
     m.extend_from_slice(&[0, 0]);
-    m.extend_from_slice(&QUEUE.to_be_bytes());
+    m.extend_from_slice(&resource.to_be_bytes());
     for (kind, data) in attributes {
         let len = 4 + data.len();
         m.extend_from_slice(&(len as u16).to_ne_bytes());
@@ -140,7 +140,7 @@ impl Queue {
         let params = [&128u32.to_be_bytes()[..], &[2]].concat();
         let fail_open = 1u32.to_be_bytes();
         for attributes in [vec![(NFQA_CFG_CMD, &command[..])], vec![(NFQA_CFG_PARAMS, &params[..]), (NFQA_CFG_MASK, &fail_open[..]), (NFQA_CFG_FLAGS, &fail_open[..])]] {
-            q.send(&message(CONFIG, NLM_F_REQUEST | NLM_F_ACK, &attributes)).map_err(|e| failed("setup", e))?;
+            q.send(&message(CONFIG, NLM_F_REQUEST | NLM_F_ACK, QUEUE, &attributes)).map_err(|e| failed("setup", e))?;
             let n = q.receive().map_err(|e| failed("setup", e))?;
             let reply = &q.buf[..n];
             let kind = reply.get(4..6).map(|k| u16::from_ne_bytes([k[0], k[1]]));
@@ -169,7 +169,7 @@ impl Queue {
     fn verdict(&self, id: u32, allow: bool) -> std::io::Result<()> {
         // NF_DROP is 0 and NF_ACCEPT 1.
         let verdict = [u32::from(allow).to_be_bytes(), id.to_be_bytes()].concat();
-        self.send(&message(VERDICT, NLM_F_REQUEST, &[(NFQA_VERDICT_HDR, &verdict)]))
+        self.send(&message(VERDICT, NLM_F_REQUEST, QUEUE, &[(NFQA_VERDICT_HDR, &verdict)]))
     }
 
     /// Answers queued connections with `decide` until the socket fails. A packet that can't be read is let through.
@@ -220,14 +220,14 @@ mod tests {
         let header = |hook| [&7u32.to_be_bytes()[..], &[8, 0, hook]].concat();
         let body = |hook, device: u16| {
             let payload = ipv4(6, [10, 0, 0, 2], [1, 2, 3, 4], 50000, 443);
-            message(PACKET, 0, &[(NFQA_PACKET_HDR, &header(hook)), (device, &2u32.to_be_bytes()), (NFQA_PAYLOAD, &payload)])[20..].to_vec()
+            message(PACKET, 0, QUEUE, &[(NFQA_PACKET_HDR, &header(hook)), (device, &2u32.to_be_bytes()), (NFQA_PAYLOAD, &payload)])[20..].to_vec()
         };
         let out = packet(&body(LOCAL_OUT, NFQA_IFINDEX_OUTDEV)).unwrap().unwrap();
         assert_eq!(out, Packet { id: 7, outbound: true, interface: 2, proto: 6, local: "10.0.0.2:50000".parse().unwrap(), remote: "1.2.3.4:443".parse().unwrap() });
         let inward = packet(&body(1, NFQA_IFINDEX_INDEV)).unwrap().unwrap();
         assert_eq!((inward.outbound, inward.local.port(), inward.remote.port()), (false, 443, 50000));
         // Unreadable, but still answered.
-        let broken = message(PACKET, 0, &[(NFQA_PACKET_HDR, &header(LOCAL_OUT)), (NFQA_PAYLOAD, &[0x45, 0])]);
+        let broken = message(PACKET, 0, QUEUE, &[(NFQA_PACKET_HDR, &header(LOCAL_OUT)), (NFQA_PAYLOAD, &[0x45, 0])]);
         assert_eq!(packet(&broken[20..]), Some(Err(7)));
     }
 
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn a_verdict_message_names_the_queue_and_packet() {
-        let m = message(VERDICT, NLM_F_REQUEST, &[(NFQA_VERDICT_HDR, &[0, 0, 0, 1, 0, 0, 0, 9])]);
+        let m = message(VERDICT, NLM_F_REQUEST, QUEUE, &[(NFQA_VERDICT_HDR, &[0, 0, 0, 1, 0, 0, 0, 9])]);
         assert_eq!(m.len(), 32);
         assert_eq!(&m[16..20], [0, 0, 0x10, 0x92]);
         assert_eq!(&m[24..], [0, 0, 0, 1, 0, 0, 0, 9]);

@@ -1,0 +1,255 @@
+//! Host names for the daemon: DNS answers and the server name a TLS connection asks for, which Windows gets from its
+//! DNS events and its driver. nftables copies just those packets to a log group (NFLOG), read here over netlink.
+//! Nothing is held back or changed.
+
+use super::etw::NetEvent;
+use super::nfqueue::{attrs, message};
+use crate::netpkt::{self, TCP, UDP};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+/// The log group RustWarden's nftables rules use.
+pub const GROUP: u16 = 4243;
+
+const NETLINK_NETFILTER: i32 = 12;
+const PACKET: u16 = 4 << 8;
+const CONFIG: u16 = (4 << 8) | 1;
+const NFULA_CFG_CMD: u16 = 1;
+const NFULA_CFG_MODE: u16 = 2;
+const NFULA_PAYLOAD: u16 = 9;
+const NLM_F_REQUEST: u16 = 1;
+const NLM_F_ACK: u16 = 4;
+const NLMSG_ERROR: u16 = 2;
+
+/// The chains that copy name-bearing packets out: DNS answers arriving (from the network, or from the local resolver),
+/// and the first packets sent on a new HTTPS connection. `ct original packets` needs the byte accounting to be on.
+pub fn nft_script(table: &str) -> String {
+    let chain = |name: &str, hook: &str, rule: &str| {
+        format!(
+            "table {table} {{\n  chain {name} {{\n    type filter hook {hook} priority -4; policy accept;\n  }}\n}}\nflush chain {table} {name}\nadd rule {table} {name} {rule} log group {GROUP}\n"
+        )
+    };
+    chain("names_in", "input", "udp sport 53") + &chain("names_out", "output", "oifname != \"lo\" tcp dport 443 ct original packets 2-6")
+}
+
+/// A DNS lookup's answer, or a server name, read out of packets.
+#[derive(Default)]
+pub struct Reader {
+    /// The first part of a ClientHello too long for one packet, by connection.
+    partial: HashMap<(SocketAddr, SocketAddr), Vec<u8>>,
+}
+
+/// Which program has a connection (protocol, this machine's end, the other end): its process id and path.
+pub type Owner<'a> = dyn FnMut(u8, SocketAddr, SocketAddr) -> (u32, Option<String>) + 'a;
+
+/// The system's resolver asks on programs' behalf; their own questions to it are what the log should show.
+fn is_resolver(path: &str) -> bool {
+    path.ends_with("/systemd-resolved")
+}
+
+impl Reader {
+    /// What one raw IP packet says, if anything, and the program it concerns.
+    pub fn read(&mut self, packet: &[u8], owner: &mut Owner) -> Option<(NetEvent, Option<String>)> {
+        let p = netpkt::parse(packet)?;
+        let payload = packet.get(p.payload..)?;
+        if p.proto == UDP && p.sport == 53 {
+            let m = crate::netparse::dns(payload).filter(|m| m.response)?;
+            let (local, remote) = (SocketAddr::new(p.dst, p.dport), SocketAddr::new(p.src, p.sport));
+            // An answer nobody here asked for (no such socket) could be forged to put names on addresses: left out.
+            let (pid, path) = owner(UDP, local, remote);
+            let log = pid != 0 && !path.as_deref().is_some_and(is_resolver);
+            if pid == 0 || (!log && m.ips.is_empty()) {
+                return None;
+            }
+            let event = NetEvent::Dns { pid: if log { pid } else { 0 }, name: m.question.0, qtype: m.question.1, status: u32::from(m.rcode), ips: m.ips, log };
+            return Some((event, path.filter(|_| log)));
+        }
+        if p.proto != TCP || p.dport != 443 || payload.is_empty() {
+            return None;
+        }
+        let (local, remote) = (SocketAddr::new(p.src, p.sport), SocketAddr::new(p.dst, p.dport));
+        let hello = match self.partial.remove(&(local, remote)) {
+            Some(mut first) => {
+                first.extend_from_slice(payload);
+                first
+            }
+            None if payload.first() == Some(&0x16) => payload.to_vec(),
+            None => return None,
+        };
+        let Some(name) = crate::netparse::sni(&hello) else {
+            // Kept for the next packet while the record is incomplete.
+            let whole = hello.get(3..5).map(|l| 5 + usize::from(u16::from_be_bytes([l[0], l[1]])));
+            if whole.is_some_and(|w| hello.len() < w && w <= 20_000) {
+                if self.partial.len() >= 256 {
+                    self.partial.clear();
+                }
+                self.partial.insert((local, remote), hello);
+            }
+            return None;
+        };
+        let (pid, path) = owner(TCP, local, remote);
+        Some((NetEvent::Sni { pid, name, ip: p.dst }, path))
+    }
+}
+
+pub struct Log {
+    fd: OwnedFd,
+    buf: Vec<u8>,
+}
+
+impl Log {
+    /// Takes the log group. Root only.
+    pub fn bind() -> Result<Log, String> {
+        let failed = |what: &str, e: std::io::Error| format!("can't read host names: {what} ({e})");
+        // SAFETY: a plain socket call; the descriptor is owned from here on.
+        let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, NETLINK_NETFILTER) };
+        if fd < 0 {
+            return Err(failed("socket", std::io::Error::last_os_error()));
+        }
+        // SAFETY: `fd` is a fresh descriptor nothing else owns.
+        let mut log = Log { fd: unsafe { OwnedFd::from_raw_fd(fd) }, buf: vec![0; 128 * 1024] };
+        // Bind the group, then ask for whole packets.
+        let bind = [1u8];
+        let mode = [&0xffffu32.to_be_bytes()[..], &[2, 0]].concat();
+        for attributes in [[(NFULA_CFG_CMD, &bind[..])], [(NFULA_CFG_MODE, &mode[..])]] {
+            let m = message(CONFIG, NLM_F_REQUEST | NLM_F_ACK, GROUP, &attributes);
+            // SAFETY: the buffer is valid for its length.
+            if unsafe { libc::send(log.fd.as_raw_fd(), m.as_ptr().cast(), m.len(), 0) } < 0 {
+                return Err(failed("setup", std::io::Error::last_os_error()));
+            }
+            let n = log.receive().map_err(|e| failed("setup", e))?;
+            let reply = &log.buf[..n];
+            let kind = reply.get(4..6).map(|k| u16::from_ne_bytes([k[0], k[1]]));
+            let code = reply.get(16..20).and_then(|c| c.try_into().ok()).map_or(0, i32::from_ne_bytes);
+            if kind == Some(NLMSG_ERROR) && code != 0 {
+                return Err(failed("setup", std::io::Error::from_raw_os_error(-code)));
+            }
+        }
+        Ok(log)
+    }
+
+    fn receive(&mut self) -> std::io::Result<usize> {
+        // SAFETY: the buffer is valid for its length.
+        let n = unsafe { libc::recv(self.fd.as_raw_fd(), self.buf.as_mut_ptr().cast(), self.buf.len(), 0) };
+        usize::try_from(n).map_err(|_| std::io::Error::last_os_error())
+    }
+
+    /// Hands each logged packet to `take` until the socket fails.
+    pub fn run(mut self, mut take: impl FnMut(&[u8])) -> Result<(), String> {
+        loop {
+            let n = match self.receive() {
+                Ok(n) => n,
+                // A burst overran the socket: those names are missed.
+                Err(e) if matches!(e.raw_os_error(), Some(libc::ENOBUFS | libc::EINTR)) => continue,
+                Err(e) => return Err(format!("stopped reading host names ({e})")),
+            };
+            for packet in packets(&self.buf[..n]) {
+                take(packet);
+            }
+        }
+    }
+}
+
+/// The packets in one received buffer.
+fn packets(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let len = u32::from_ne_bytes(buf.get(at..at + 4)?.try_into().ok()?) as usize;
+        let message = buf.get(at..at + len).filter(|m| m.len() >= 20)?;
+        at += (len + 3) & !3;
+        let logged = u16::from_ne_bytes([message[4], message[5]]) == PACKET;
+        Some(logged.then(|| attrs(&message[20..]).find(|a| a.0 == NFULA_PAYLOAD).map(|a| a.1)).flatten())
+    })
+    .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(proto: u8, src: [u8; 4], dst: [u8; 4], sport: u16, dport: u16, payload: &[u8]) -> Vec<u8> {
+        let transport = if proto == TCP { 20 } else { 8 };
+        let total = (20 + transport + payload.len()) as u16;
+        let mut p = vec![0x45, 0];
+        p.extend(total.to_be_bytes());
+        p.extend([0, 0, 0, 0, 64, proto, 0, 0]);
+        p.extend([src, dst].concat());
+        p.extend([sport.to_be_bytes(), dport.to_be_bytes()].concat());
+        if proto == TCP {
+            p.extend([0, 0, 0, 0, 0, 0, 0, 0, 0x50, 0x18, 0, 0, 0, 0, 0, 0]);
+        } else {
+            p.extend([((8 + payload.len()) as u16).to_be_bytes(), [0, 0]].concat());
+        }
+        p.extend_from_slice(payload);
+        p
+    }
+
+    /// An answer saying a.example is 1.2.3.4.
+    fn answer() -> Vec<u8> {
+        let mut d = vec![0, 1, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+        d.extend(b"\x01a\x07example\x00\x00\x01\x00\x01");
+        d.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4]);
+        d
+    }
+
+    fn client_hello(name: &str) -> Vec<u8> {
+        let n = name.len() as u16;
+        let mut ext = vec![0, 0];
+        ext.extend((n + 5).to_be_bytes());
+        ext.extend((n + 3).to_be_bytes());
+        ext.push(0);
+        ext.extend(n.to_be_bytes());
+        ext.extend(name.as_bytes());
+        let mut body = vec![3, 3];
+        body.extend([0u8; 32]);
+        body.extend([0, 0, 2, 0x13, 0x01, 1, 0]);
+        body.extend((ext.len() as u16).to_be_bytes());
+        body.extend(ext);
+        let mut record = vec![0x16, 3, 1];
+        record.extend((body.len() as u16 + 4).to_be_bytes());
+        record.extend([1, 0]);
+        record.extend((body.len() as u16).to_be_bytes());
+        record.extend(body);
+        record
+    }
+
+    #[test]
+    fn a_lookup_is_logged_for_the_program_that_asked_not_for_the_resolver() {
+        let packet = ip(UDP, [127, 0, 0, 53], [127, 0, 0, 1], 53, 40000, &answer());
+        let mut r = Reader::default();
+        let mut web = |_, local: SocketAddr, _| {
+            assert_eq!(local.port(), 40000);
+            (7, Some("/usr/bin/web".to_owned()))
+        };
+        let (event, path) = r.read(&packet, &mut web).unwrap();
+        assert!(matches!(event, NetEvent::Dns { pid: 7, log: true, ref name, qtype: 1, ref ips, .. } if name == "a.example" && ips.len() == 1));
+        assert_eq!(path.as_deref(), Some("/usr/bin/web"));
+        let (event, _) = r.read(&packet, &mut |_, _, _| (3, Some("/usr/lib/systemd/systemd-resolved".to_owned()))).unwrap();
+        assert!(matches!(event, NetEvent::Dns { pid: 0, log: false, .. }));
+        assert!(r.read(&packet, &mut |_, _, _| (0, None)).is_none(), "nobody asked");
+    }
+
+    #[test]
+    fn a_server_name_is_read_even_across_two_packets() {
+        let hello = client_hello("www.example.com");
+        let mut r = Reader::default();
+        let mut owner = |_, _, _| (9, None);
+        let send = |data: &[u8]| ip(TCP, [10, 0, 0, 2], [1, 2, 3, 4], 50000, 443, data);
+        let (event, _) = r.read(&send(&hello), &mut owner).unwrap();
+        assert!(matches!(event, NetEvent::Sni { pid: 9, ref name, .. } if name == "www.example.com"));
+        assert!(r.read(&send(&hello[..60]), &mut owner).is_none());
+        assert!(r.read(&send(&hello[60..]), &mut owner).is_some());
+        assert!(r.read(&send(b"\x17\x03\x03 data"), &mut owner).is_none() && r.partial.is_empty());
+    }
+
+    #[test]
+    fn packets_are_taken_from_log_messages_and_the_rules_only_copy() {
+        let m = message(PACKET, 0, GROUP, &[(NFULA_PAYLOAD, b"abc")]);
+        let buf = [m.clone(), message(NLMSG_ERROR, 0, GROUP, &[]), m].concat();
+        assert_eq!(packets(&buf).collect::<Vec<_>>(), [b"abc", b"abc"]);
+        let script = nft_script("inet t");
+        assert!(script.contains("udp sport 53 log group 4243") && script.contains("ct original packets 2-6 log group 4243"));
+        assert!(!script.contains("drop") && !script.contains("queue"));
+    }
+}

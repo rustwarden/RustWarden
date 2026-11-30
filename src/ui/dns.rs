@@ -36,7 +36,7 @@ impl RustWarden {
         let body = table;
         if shown.is_empty() {
             let why = if self.dns.entries.is_empty() {
-                if self.caps.live && !self.caps.elevated {
+                if crate::sys::CAN_ELEVATE && self.caps.live && !self.caps.elevated {
                     "DNS lookups can only be recorded when RustWarden runs as administrator."
                 } else if !self.settings.dns_log {
                     "DNS logging is off (Settings > General)."

@@ -380,7 +380,12 @@ fn filter_script(on: bool) -> String {
     [("filter_in", "input", "iifname"), ("filter_out", "output", "oifname")]
         .iter()
         .map(|(name, hook, device)| {
-            let rule = if on { format!("add rule {TABLE} {name} {device} != \"lo\" ct state new queue num {} bypass\n", super::nfqueue::QUEUE) } else { String::new() };
+            let queue = format!("ct state new queue num {} bypass", super::nfqueue::QUEUE);
+            let mut rule = if on { format!("add rule {TABLE} {name} {device} != \"lo\" {queue}\n") } else { String::new() };
+            // Lookups to the local resolver too: their sockets close as soon as they're answered.
+            if on && *name == "filter_out" {
+                rule += &format!("add rule {TABLE} {name} oifname \"lo\" udp dport 53 {queue}\n");
+            }
             format!("table {TABLE} {{\n  chain {name} {{\n    type filter hook {hook} priority 0; policy accept;\n  }}\n}}\nflush chain {TABLE} {name}\n{rule}")
         })
         .collect()

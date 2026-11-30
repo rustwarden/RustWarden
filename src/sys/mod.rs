@@ -100,6 +100,10 @@ pub mod modal;
 #[cfg(not(windows))]
 #[path = "linux/modal.rs"]
 pub mod modal;
+/// Linux only: the daemon's reading of host names from DNS answers and TLS connections.
+#[cfg(not(windows))]
+#[path = "linux/names.rs"]
+pub mod names;
 #[cfg(windows)]
 pub mod netinfo;
 #[cfg(not(windows))]
