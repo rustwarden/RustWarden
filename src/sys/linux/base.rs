@@ -34,6 +34,44 @@ pub fn restart_elevated() -> Result<(), String> {
     Err("Restarting with administrator rights isn't supported on Linux yet".into())
 }
 
+/// What to do before the process stops because it was told to.
+static ON_STOP: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
+/// Sets what [`watch_stop_signals`] does before exiting, replacing what was set before.
+pub fn on_stop(cleanup: impl Fn() + Send + 'static) {
+    *ON_STOP.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(cleanup));
+}
+
+fn run_stop_cleanup() {
+    if let Some(cleanup) = ON_STOP.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        cleanup();
+    }
+}
+
+/// Leaves the stop signals (log out, shut down, Ctrl-C) to a thread that runs the [`on_stop`] work and exits. Call
+/// before starting other threads: they inherit the blocked signals.
+pub fn watch_stop_signals() {
+    // SAFETY: the set is initialised by sigemptyset before use, and outlives each call that reads it.
+    let set = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&mut set, signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    };
+    let _ = std::thread::Builder::new().name("stop".into()).spawn(move || {
+        let mut got = 0;
+        // SAFETY: `set` and `got` are valid for the call.
+        unsafe { libc::sigwait(&set, &mut got) };
+        run_stop_cleanup();
+        // Not `exit`: the graphics libraries' exit handlers crash when run while the window's threads still draw.
+        // SAFETY: ends the process at once; everything worth keeping is already written.
+        unsafe { libc::_exit(0) };
+    });
+}
+
 /// The program to become once the window has closed, when a restart was asked for.
 static RESTART: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -103,6 +141,17 @@ pub fn save_dialog(title: &str, default_name: &str, kind: &str, ext: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_runs_the_latest_cleanup() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static RAN: AtomicU32 = AtomicU32::new(0);
+        on_stop(|| _ = RAN.fetch_add(1, Ordering::SeqCst));
+        on_stop(|| _ = RAN.fetch_add(10, Ordering::SeqCst));
+        run_stop_cleanup();
+        assert_eq!(RAN.load(Ordering::SeqCst), 10);
+        *ON_STOP.lock().unwrap() = None;
+    }
 
     #[test]
     fn a_restart_waits_for_the_window_to_close() {

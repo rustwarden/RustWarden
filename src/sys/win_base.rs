@@ -85,6 +85,11 @@ pub fn restart_elevated() -> Result<(), String> {
 /// Why the firewall can't be changed when [`CAN_ELEVATE`] and the window isn't elevated.
 pub const FIREWALL_UNAVAILABLE: &str = "Changing firewall rules needs administrator rights. Use \"Restart as administrator\".";
 
+/// Windows tells the window it is closing, which runs the exit code; there are no signals to wait for.
+pub fn watch_stop_signals() {}
+
+pub fn on_stop(_cleanup: impl Fn() + Send + 'static) {}
+
 /// Nothing to do: [`restart_app`] has already started the new copy.
 pub fn finish_restart() {}
 

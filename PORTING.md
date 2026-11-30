@@ -25,8 +25,8 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
   wallpaper export.
 
 ### Left to do
-1. **Bug:** if the window is killed (log out, `systemctl stop`) in Prompt or Block All, the daemon keeps blocking by default. Windows
-   ends both modes on exit. Handle SIGTERM in the window, or have the daemon notice that the window has gone.
+1. *Fixed:* a stopped window (log out, `systemctl stop`) now ends Prompt and Block All. A crashed one still leaves blocking on until
+   its next start, as on Windows.
 2. Remaining parity: packet capture (pcap); what Windows does in the driver's packet loop (rogue DHCP, TLS fingerprint mismatch and
    port scan alerts; DNS enforcement); a services view (systemd); UPnP; event log (journald); thinkbroadband sign-in (WebKitGTK, or
    hide the plugin); hide the capture menu entry and any other control that still can't work; Windows wording in alerts

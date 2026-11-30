@@ -562,10 +562,17 @@ fn default_window(mode: Mode) -> (f32, f32) {
 }
 
 pub fn make_backend(settings: &Settings) -> Arc<dyn Backend> {
-    match settings.mode {
+    let backend: Arc<dyn Backend> = match settings.mode {
         Mode::Demo => Arc::new(crate::demo::MockBackend::new()),
         Mode::Live => Arc::new(crate::live::LiveBackend::new(settings)),
-    }
+    };
+    // Being told to stop (log out, shut down) must end Prompt and Block All as Exit does, or the blocking stays.
+    let leaving = backend.clone();
+    crate::sys::on_stop(move || {
+        crate::sys::helper::stop_all();
+        leaving.exit();
+    });
+    backend
 }
 
 /// Viewport commands are in points of the current zoom, so `fit_window` runs on the first frame after the

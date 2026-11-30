@@ -158,6 +158,8 @@ fn main() -> eframe::Result {
         let _ = panic_log.parent().map(std::fs::create_dir_all);
         let _ = std::fs::write(&panic_log, format!("{info}\n{}", std::backtrace::Backtrace::force_capture()));
     }));
+    // Before the window starts any thread, so that they all leave the stop signals to the one waiting for them.
+    sys::watch_stop_signals();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("RustWarden")
         .with_app_id(APP_ID)
