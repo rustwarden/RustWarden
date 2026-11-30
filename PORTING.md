@@ -4,6 +4,55 @@ Branch: `ccr-ec87129f-hadxx4` (side branch; **never touch `main`** until the use
 This file is the full context for whoever continues the work (another Claude session, on the user's Ubuntu 26.04 VM or here).
 Read `AGENTS.md` too; it was updated for this port.
 
+## Current status (2026-11-30, code at `c1d5371`) — read this first
+
+The user asked the Ubuntu VM session to finish the whole port, **feature parity first** ("as much as we can"), then packaging.
+Other sessions: check with the user before working on this list, and pull before pushing. Where later sections disagree with this one,
+this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_64-pc-windows-gnu` pass.
+
+### Done (checked live on the VM unless marked)
+- Build needs Rust 1.97+ (rustup stable). Patched `vendor/winit` and `vendor/eframe` give hide to tray on Wayland (the toplevel is
+  destroyed while hidden, so no dock entry); each has a `RUSTWARDEN.md`.
+- Daemon: TCP/UDP accounting from conntrack; every new connection passes an NFQUEUE hook (fail-open) that names its program and sends
+  the path to the window; host names and DNS log (NFLOG); firewall rules, default block, blocked events, packet-level rules for
+  program-less blocks, closing sockets of newly blocked programs; ending connections; per-program limits both ways (nftables policing).
+  Kill switch and P2P guard reach it but are **untried with a real VPN**. DSCP marking untried.
+- Window: opaque; per-program traffic without elevation; no admin prompts; tray menu with theme, firewall mode and Prompt duration;
+  restart; single instance; dock icon; Windows-only settings hidden.
+- Popups: real windows placed bottom right by the GNOME extension in `assets/linux/gnome-extension` (they start 1x1 and grow once
+  placed; the menu closes when it loses focus). Without the extension: in-window cards plus notifications (untried since).
+- Tests or probes only: change alerts, theme and accent, ping, start at login, file dialogs, program names and icons (probed),
+  wallpaper export.
+
+### Left to do
+1. **Bug:** if the window is killed (log out, `systemctl stop`) in Prompt or Block All, the daemon keeps blocking by default. Windows
+   ends both modes on exit. Handle SIGTERM in the window, or have the daemon notice that the window has gone.
+2. Remaining parity: packet capture (pcap); what Windows does in the driver's packet loop (rogue DHCP, TLS fingerprint mismatch and
+   port scan alerts; DNS enforcement); a services view (systemd); UPnP; event log (journald); thinkbroadband sign-in (WebKitGTK, or
+   hide the plugin); hide the capture menu entry and any other control that still can't work; Windows wording in alerts
+   ("Remote Desktop session", "Task Scheduler").
+3. Smaller gaps: refused connections time out rather than fail at once; limits drop rather than delay; Connections lists TCP only;
+   popups show in the dock while open; no Linux update notice; the first run after the change monitors arrived raises one alert per
+   startup entry; snap programs recorded before stable paths appear twice (development databases only).
+4. Packaging: `.deb` with the daemon's systemd unit, `.desktop` file, icon (`hicolor/256x256/apps/rustwarden.png`), the extension
+   (`/usr/share/gnome-shell/extensions/`, loads at next login, must be enabled), group `rustwarden`, removal of the nftables table and
+   limits on uninstall. Depends also need `zenity`, `libnotify-bin`, `pipewire-bin`. The unit tested on the VM:
+   `CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH`, `ProtectSystem=strict`,
+   `ProtectHome=read-only`, `RuntimeDirectory=rustwarden`, `StateDirectory=rustwarden`, `NoNewPrivileges=yes`,
+   `SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd @mount @module @reboot @swap @raw-io`.
+5. AppArmor profiles, the joint release workflow, docs (`docs/`, FEATURES.md, `changes.md`) and versioning (not bumped on this branch).
+
+### The VM's development setup
+- Daemon: system service `rustwarden-dev` (installed by `~/rustwarden-dev-daemon.sh`; runs `target/debug/rustwarden --daemon`).
+  Restart or start it without a password: `date > target/rustwarden-dev-restart` (needed after a reboot). Stop: `sudo systemctl stop
+  rustwarden-dev`. If networking stalls, that restores it.
+- Window: `systemd-run --user --unit=rw-app --collect --working-directory=$PWD $PWD/target/debug/rustwarden`. Launched from the
+  Claude app directly it inherits Claude's AppArmor label, so tests wouldn't be representative.
+- `~/rustwarden-dev-tools/`: `ship.sh "subject" "body" paths...` (tests, lint, Windows check, build, commit, push), live checks
+  `daemon_test.py`, `limit_test.py`, `default_block_test.py`, `screenshot.py out.png` (desktop portal), `tray.sh rw-app <menu id>`.
+- The user approved live testing on this VM, and likes to confirm popups and windows by eye. Commits are authored
+  `Claude <noreply@anthropic.com>`; `gh` is signed in. Keep updates short: the user watches usage.
+
 ## What the user wants
 
 - Port RustWarden (Windows network monitor + firewall front-end, Rust, egui) to Linux with **feature parity where possible**.
@@ -99,23 +148,8 @@ Commits on the branch (newest last): platform seam; secrets+hash+tests; adapters
 
 ## Next steps (in order), with designs
 
-**Claimed (2026-11-30):** the user asked the Ubuntu VM session to do this whole list, starting at step 1. Other sessions: don't work on these
-without checking with the user, and pull before pushing. Finding 2 is wrong for Ubuntu 26.04: the kernel is built without
-`CONFIG_NF_CONNTRACK_PROCFS`, so there is no `/proc/net/nf_conntrack`; step 1 dumps the table over netlink instead.
-
-**Progress (user's direction: "feature parity as much as we can")**
-- Step 1 done and checked live (`sys/linux/conntrack.rs`).
-- Step 2 first version done (`fwengine.rs` rules and decisions, `nfqueue.rs` hook, `firewall.rs` and `wfp.rs` window side; `Shared::can_filter`).
-  Checked live: a block on one program and address stops it and reports it, other traffic passes. Gaps: only new connections are judged
-  (open ones carry on), no ct mark fast path, refused connections time out, fail-open when the daemon stops, service rules match nothing.
-  Not tried live: default block (Prompt, Block All), incoming rules, the window's controls.
-- Also done: change monitors, theme and accent, ping, start at login and single instance (step 5 except the systemd unit), file dialogs.
-- Since then, checked live: every new connection passes the daemon (with or without rules) so short-lived and other users' programs are
-  named (`proc` events); program-less block rules also judge every packet (`static_in`/`static_out`), so they stop open connections.
-  `sudo` runs of the daemon: stop with `sudo pkill -INT -f '^\./target/debug/rustwarden --daemon'` (cleans up).
-- Step 3 partly: the kill switch and P2P guard reach the daemon and the WireGuard mark is let out; **not tried with a real VPN**.
-- Next: step 4 (limits), 6 (hide what can't work: Driver mode, Windows extras, Defender, services), 7 to 9 (.deb with the daemon's systemd
-  unit, AppArmor, release workflow), 10, 11.
+The designs below are the original plan. What is done and what is left is in **Current status** at the top of this file.
+Finding 2 is wrong for Ubuntu 26.04 (no `CONFIG_NF_CONNTRACK_PROCFS`), so step 1 dumps conntrack over netlink.
 
 1. **Conntrack accounting in the daemon** (replaces sock_diag byte counts in the daemon path; keep sock_diag as the unprivileged fallback).
    Poll `/proc/net/nf_conntrack` every ~1 s, per-flow delta keyed by (proto, original tuple). Local end = an address of this machine (netinfo adapters);
