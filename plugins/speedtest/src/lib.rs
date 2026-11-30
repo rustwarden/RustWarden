@@ -8,11 +8,13 @@ use plugin_sdk::{API_VERSION, Call, Event, Kind, Manifest, Reply, SPEED_INSTALL,
 use serde_json::Value;
 use std::cell::RefCell;
 
-const URL: &str = "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win64.zip";
-const ZIP_SHA256: &str = "13e3d888b845d301a556419e31f14ab9bff57e3f06089ef2fd3bdc9ba6841efa";
-const EXE: &str = "speedtest.exe";
-/// `speedtest.exe` inside that zip; lets an elevated run take over a copy downloaded without elevation.
-const EXE_SHA256: &str = "c73c4ac2a7cdc48829fe0f9d7ec91ca41c8b434490d4eb3205aad69c7aa3b921";
+/// Whether RustWarden is the Linux build (set when it builds its plugins), which needs Ookla's Linux program.
+const LINUX: bool = option_env!("RW_HOST_LINUX").is_some();
+const URL: &str = if LINUX { "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz" } else { "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win64.zip" };
+const ZIP_SHA256: &str = if LINUX { "5690596c54ff9bed63fa3732f818a05dbc2db19ad36ed68f21ca5f64d5cfeeb7" } else { "13e3d888b845d301a556419e31f14ab9bff57e3f06089ef2fd3bdc9ba6841efa" };
+const EXE: &str = if LINUX { "speedtest" } else { "speedtest.exe" };
+/// The program inside that archive; lets an elevated run take over a copy downloaded without elevation.
+const EXE_SHA256: &str = if LINUX { "31f1124c5ab8acdae6b9fe1741e704df420f9f2e7d429679fabe62075453c051" } else { "c73c4ac2a7cdc48829fe0f9d7ec91ca41c8b434490d4eb3205aad69c7aa3b921" };
 /// A test normally takes about 30 s; anything longer than this is stuck.
 const TEST_TIMEOUT_SECS: u32 = 180;
 const KEEP_SECS: i64 = 365 * 86_400;
@@ -259,7 +261,7 @@ fn finish(outcome: Result<String, String>) {
                 Ok(()) => String::new(),
                 Err(e) => format!("The result couldn't be stored: {e}"),
             },
-            None => seen.error.unwrap_or_else(|| format!("speedtest.exe gave no result ({})", stderr.trim().chars().take(120).collect::<String>())),
+            None => seen.error.unwrap_or_else(|| format!("{EXE} gave no result ({})", stderr.trim().chars().take(120).collect::<String>())),
         },
     };
     with(|s| s.error = message);
@@ -431,7 +433,7 @@ mod tests {
         for l in output.lines() {
             seen.feed(l, now);
         }
-        seen.result.ok_or_else(|| seen.error.unwrap_or_else(|| format!("speedtest.exe gave no result ({})", output.trim().chars().take(120).collect::<String>())))
+        seen.result.ok_or_else(|| seen.error.unwrap_or_else(|| format!("{EXE} gave no result ({})", output.trim().chars().take(120).collect::<String>())))
     }
 
     #[test]
