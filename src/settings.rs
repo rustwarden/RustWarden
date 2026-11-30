@@ -1475,7 +1475,7 @@ desktop = true"
     #[test]
     fn popup_settings_default_clamp_and_load_from_old_files() {
         let s = Settings::default();
-        assert_eq!((s.popup_corner, s.popup_secs, s.popup_max), (crate::ui::toast::Corner::BottomRight, 8, 4));
+        assert_eq!((s.popup_corner, s.popup_secs, s.popup_max), (crate::ui::toast::Corner::default(), 8, 4));
         let mut s = Settings { popup_secs: 0, popup_max: 99, ..Settings::default() };
         s.sanitize();
         assert_eq!((s.popup_secs, s.popup_max), (3, 8));

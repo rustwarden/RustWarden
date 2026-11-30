@@ -165,6 +165,7 @@ impl Shots {
     fn capture(&self, app: &RustWarden, ctx: &egui::Context, name: &str, window: Window) {
         let viewport = match window {
             Window::Main | Window::Dialog => ViewportId::ROOT,
+            _ if cfg!(not(windows)) => ViewportId::ROOT,
             Window::Ask => app.asks.last().map_or(ViewportId::ROOT, |(id, _)| ViewportId::from_hash_of(("ask", *id))),
             Window::Threat => app.threats.last().map_or(ViewportId::ROOT, |(id, _, _)| ViewportId::from_hash_of(("threat", *id))),
             Window::Popup => app.popups.last().map_or(ViewportId::ROOT, |(id, _, _)| ViewportId::from_hash_of(("popup", *id))),

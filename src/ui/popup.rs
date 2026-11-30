@@ -230,10 +230,10 @@ impl RustWarden {
                 info_at = Some(Rect::from_min_size(home, size));
             }
             let vid = ViewportId::from_hash_of(("popup", id));
-            ctx.show_viewport_deferred(vid, toast::window_builder(ALERT_TITLE, size, pos), move |ui, _class| {
+            toast::card(ctx, vid, ALERT_TITLE, size, pos, move |ui| {
                 let r = toast::chrome(ui);
                 let p = ui.painter().clone();
-                if ui.input(|i| i.pointer.has_pointer() && i.pointer.hover_pos().is_some()) {
+                if ui.rect_contains_pointer(ui.max_rect()) {
                     ev.get().hovered.push(id);
                 }
                 // Added first, so the buttons drawn after it win where they overlap. Clicking the body goes to the alert's source.
@@ -302,10 +302,10 @@ impl RustWarden {
             let target = self.popups.iter().find(|(i, _, _)| *i == id).map(|(_, a, _)| a.target.clone()).unwrap_or_default();
             const INFO: egui::Vec2 = vec2(460.0, 290.0);
             let pos = toast::flyout_pos(anchor, work, INFO);
-            ctx.show_viewport_deferred(ViewportId::from_hash_of(("popup_info", id)), toast::window_builder(ALERT_INFO_TITLE, INFO, pos), move |ui, _class| {
+            toast::card(ctx, ViewportId::from_hash_of(("popup_info", id)), ALERT_INFO_TITLE, INFO, pos, move |ui| {
                 let r = toast::chrome(ui);
                 let p = ui.painter().clone();
-                if ui.input(|i| i.pointer.has_pointer() && i.pointer.hover_pos().is_some()) {
+                if ui.rect_contains_pointer(ui.max_rect()) {
                     ev.get().hovered.push(id);
                 }
                 icons::app_icon(&p, app.icon, Rect::from_center_size(pos2(r.left() + 24.0, r.top() + 24.0), vec2(20.0, 20.0)));
@@ -443,7 +443,7 @@ impl RustWarden {
             let pos = home + vec2(toast::slide_offset(corner, toast::age(id)), 0.0);
             let (allow_btn, block_btn) = ask_buttons(size);
             let vid = ViewportId::from_hash_of(("ask", id));
-            ctx.show_viewport_deferred(vid, toast::window_builder(ASK_TITLE, size, pos), move |ui, _class| {
+            toast::card(ctx, vid, ASK_TITLE, size, pos, move |ui| {
                 let r = toast::chrome(ui);
                 let p = ui.painter().clone();
 
@@ -520,7 +520,7 @@ impl RustWarden {
             let vt = if ask.hash.is_empty() { Vt::None } else { self.vt_cache.get(&self.backend, &ask.hash) };
             const INFO: egui::Vec2 = vec2(460.0, 252.0);
             let pos = toast::flyout_pos(anchor, work, INFO);
-            ctx.show_viewport_deferred(ViewportId::from_hash_of(("ask_info", id)), toast::window_builder(ASK_INFO_TITLE, INFO, pos), move |ui, _class| {
+            toast::card(ctx, ViewportId::from_hash_of(("ask_info", id)), ASK_INFO_TITLE, INFO, pos, move |ui| {
                 let r = toast::chrome(ui);
                 let p = ui.painter().clone();
                 icons::app_icon(&p, ask.icon, Rect::from_center_size(pos2(r.left() + 24.0, r.top() + 24.0), vec2(20.0, 20.0)));
@@ -632,7 +632,7 @@ impl RustWarden {
             let (id, t, pending, ev) = (*id, t.clone(), *pending, self.banners.clone());
             let pos = homes[slot] + vec2(toast::slide_offset(corner, toast::age(id)), 0.0);
             let vid = ViewportId::from_hash_of(("threat", id));
-            ctx.show_viewport_deferred(vid, toast::window_builder(THREAT_TITLE, THREAT_SIZE, pos), move |ui, _class| {
+            toast::card(ctx, vid, THREAT_TITLE, THREAT_SIZE, pos, move |ui| {
                 let red = theme::red();
                 let r = toast::chrome_edged(ui, Stroke::new(1.5, red));
                 let p = ui.painter().clone();
@@ -695,5 +695,64 @@ impl RustWarden {
             });
             ctx.request_repaint_of(vid);
         }
+    }
+}
+
+/// What a card's buttons would do, offered on the notification for a program asking to connect.
+#[cfg(not(windows))]
+const ASK_ACTIONS: [(&str, &str); 2] = [("allow", "Allow"), ("block", "Block")];
+
+#[cfg(not(windows))]
+fn ask_answer(action: &str, local: bool) -> Option<Answer> {
+    match action {
+        "allow" => Some(Answer::Allow { local }),
+        "block" => Some(Answer::Block(None)),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+impl crate::app::RustWarden {
+    /// Linux: while the window isn't being looked at, each new popup is also a desktop notification, which the desktop
+    /// places and stacks. A prompt's can be answered from there.
+    pub(crate) fn notify_popups(&mut self, ctx: &egui::Context) {
+        if self.window_visible && ctx.input(|i| i.focused) {
+            return;
+        }
+        for (id, ask) in &self.asks {
+            if self.notified.insert(*id) {
+                let (id, local, events, repaint) = (*id, ask.local, self.banners.clone(), ctx.clone());
+                crate::sys::notify::choose(&format!("{} wants to connect", ask.app), &ask.target, &ASK_ACTIONS, move |action| {
+                    if let Some(answer) = ask_answer(&action, local) {
+                        events.get().ask_done = Some((id, Some(answer)));
+                        repaint.request_repaint();
+                    }
+                });
+            }
+        }
+        for (id, threat, _) in &self.threats {
+            if self.notified.insert(*id) {
+                let what = if threat.blocked { "was blocked" } else { "was seen" };
+                crate::sys::notify::balloon("Malicious IP address", &format!("{} connecting to {} {what}", threat.app, threat.ip));
+            }
+        }
+        for (id, alert, _) in &self.popups {
+            if self.notified.insert(*id) {
+                let (text, _) = alert.text_and_signature();
+                crate::sys::notify::balloon(&alert.kind, &format!("{} {text} {}", alert.app, alert.target));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod notify_tests {
+    use super::*;
+
+    #[test]
+    fn a_notifications_button_answers_the_prompt() {
+        assert!(matches!(ask_answer("allow", true), Some(Answer::Allow { local: true })));
+        assert!(matches!(ask_answer("block", false), Some(Answer::Block(None))));
+        assert!(ask_answer("", false).is_none(), "closed without a choice");
     }
 }

@@ -434,6 +434,9 @@ pub struct RustWarden {
     /// Desktop popups on screen: (viewport number, alert, expiry in `started` seconds).
     pub popups: Vec<(u64, Alert, f64)>,
     pub popup_seq: u64,
+    /// The popups already sent to the desktop as notifications.
+    #[cfg(not(windows))]
+    pub(crate) notified: std::collections::HashSet<u64>,
     /// What the banner windows report back; they are deferred viewports, which can't borrow `self`.
     pub(crate) banners: crate::ui::Banners,
     /// Window size (points) to apply on the next frame, once a new zoom is in effect; zero = only the minimum.
@@ -737,6 +740,8 @@ impl RustWarden {
             toast: None,
             popups: Vec::new(),
             popup_seq: 0,
+            #[cfg(not(windows))]
+            notified: Default::default(),
             banners: Default::default(),
             fit: Some(if saved_size { egui::Vec2::ZERO } else { vec2(1190.0, 780.0) }),
             win_seen: None,
@@ -1901,11 +1906,15 @@ impl eframe::App for RustWarden {
             tray.set_badge(unread);
         }
         // Here rather than in `ui`, which doesn't run while the window is hidden in the tray.
+        #[cfg(not(windows))]
+        crate::ui::toast::DRAW_CARDS.store(false, std::sync::atomic::Ordering::Relaxed);
         self.show_asks(ctx);
         self.show_threats(ctx);
         self.show_popups(ctx);
+        #[cfg(not(windows))]
+        self.notify_popups(ctx);
         // eframe skips the frame (and so creating the popup windows) while the main window is covered, minimised or hidden.
-        if !(self.asks.is_empty() && self.threats.is_empty() && self.popups.is_empty()) && ctx.input(|i| i.viewport().visible()) == Some(false) {
+        if cfg!(windows) && !(self.asks.is_empty() && self.threats.is_empty() && self.popups.is_empty()) && ctx.input(|i| i.viewport().visible()) == Some(false) {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         // The cards slide and fade in; the Info panels and menus that open from them just appear.
@@ -2029,6 +2038,14 @@ impl eframe::App for RustWarden {
         self.show_dialog(&ctx);
         self.show_ip_info(&ctx);
         self.show_tray_menu(&ctx);
+        // Linux popups are layers of this window, drawn last so they sit on top.
+        #[cfg(not(windows))]
+        {
+            crate::ui::toast::DRAW_CARDS.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.show_asks(&ctx);
+            self.show_threats(&ctx);
+            self.show_popups(&ctx);
+        }
         crate::sys::modal::release_unheld();
 
         let now = self.started.elapsed().as_secs_f64();

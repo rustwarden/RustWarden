@@ -15,9 +15,11 @@ use std::time::Instant;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Corner {
-    #[default]
+    // Where each desktop shows its own notifications' side of the screen.
+    #[cfg_attr(windows, default)]
     BottomRight,
     BottomLeft,
+    #[cfg_attr(not(windows), default)]
     TopRight,
     TopLeft,
 }
@@ -93,11 +95,12 @@ pub fn age(key: u64) -> f32 {
     born.get_or_insert_with(HashMap::new).entry(key).or_insert_with(Instant::now).elapsed().as_secs_f32()
 }
 
-/// The area notifications may use: the primary monitor without the taskbar, in points. Without an answer from
-/// Windows, the screen less a bottom taskbar's worth.
+/// The area popups may use: the main window below its header, in points. Wayland doesn't let a window place itself, so
+/// they are layers inside it.
 #[cfg(not(windows))]
 pub fn work_area(ctx: &egui::Context) -> Rect {
-    Rect::from_min_size(pos2(0.0, 0.0), super::popup::screen_size(ctx) - vec2(0.0, 48.0))
+    let r = ctx.content_rect();
+    Rect::from_min_max(pos2(r.left(), (r.top() + 64.0).min(r.bottom())), r.max)
 }
 
 /// The area notifications may use (Windows: asked of the shell).
@@ -116,12 +119,10 @@ pub fn work_area(ctx: &egui::Context) -> Rect {
     }
 }
 
-/// True once per left-button press that lands outside every rect in `inside` (points). The windows here are
-/// never active, so they can't be told about clicks elsewhere; this reads the mouse directly.
+/// True when a press lands in the window but outside every rect in `inside` (points).
 #[cfg(not(windows))]
-pub fn clicked_outside(_ctx: &egui::Context, _inside: &[Rect]) -> bool {
-    // Wayland clients can't read the pointer outside their own windows.
-    false
+pub fn clicked_outside(ctx: &egui::Context, inside: &[Rect]) -> bool {
+    ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !inside.iter().any(|r| r.contains(p))))
 }
 
 /// Same as above on Windows.
@@ -143,6 +144,35 @@ pub fn clicked_outside(ctx: &egui::Context, inside: &[Rect]) -> bool {
     }
     let ppp = ctx.pixels_per_point();
     pressed && at.is_some_and(|p| !inside.iter().any(|r| r.contains(pos2(p.x as f32 / ppp, p.y as f32 / ppp))))
+}
+
+/// Whether popup cards may be drawn now. On Linux they are part of the main window, so only while it draws itself; the
+/// rest of the time `show_*` only keeps their state.
+#[cfg(not(windows))]
+pub static DRAW_CARDS: AtomicBool = AtomicBool::new(false);
+
+/// A popup card at `pos`: a window of its own on Windows.
+#[cfg(windows)]
+pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, pos: egui::Pos2, add: impl Fn(&mut Ui) + Send + Sync + 'static) {
+    ctx.show_viewport_deferred(id, window_builder(title, size, pos), move |ui, _class| add(ui));
+}
+
+/// A popup card at `pos`: a layer over the main window.
+#[cfg(not(windows))]
+pub fn card(ctx: &egui::Context, id: ViewportId, _title: &str, size: egui::Vec2, pos: egui::Pos2, add: impl Fn(&mut Ui) + Send + Sync + 'static) {
+    if !DRAW_CARDS.load(Ordering::Relaxed) {
+        return;
+    }
+    let layer = egui::Id::new(("popup card", id));
+    egui::Area::new(layer).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
+        let rect = Rect::from_min_size(pos, size);
+        // The whole card takes the pointer, so nothing under it is clicked through.
+        ui.interact(rect, layer.with("backing"), Sense::click_and_drag());
+        let mut inner = ui.new_child(egui::UiBuilder::new().id_salt(layer).max_rect(rect));
+        inner.set_clip_rect(rect);
+        add(&mut inner);
+        ui.expand_to_include_rect(rect);
+    });
 }
 
 /// The window of a notification or flyout: borderless, always on top, off the taskbar, opaque (the OS rounds
@@ -396,7 +426,7 @@ pub fn flyout(ctx: &egui::Context, key: u64, anchor: Rect, work: Rect, rows: Vec
     let size = flyout_size(rows.len());
     let pos = flyout_pos(anchor, work, size);
     let vid = ViewportId::from_hash_of(("flyout", key));
-    ctx.show_viewport_deferred(vid, window_builder(FLYOUT_TITLE, size, pos), move |ui, _class| {
+    card(ctx, vid, FLYOUT_TITLE, size, pos, move |ui| {
         let r = chrome(ui);
         for (i, row) in rows.iter().enumerate() {
             let line = Rect::from_min_size(r.min + vec2(FLY_PAD, FLY_PAD + i as f32 * ROW_H), vec2(FLY_W - FLY_PAD * 2.0, ROW_H));
