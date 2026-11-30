@@ -425,6 +425,10 @@ pub fn disable() {
     }
 }
 
+/// Where the queue chains sit: after connection tracking (-200) and before any address translation (-100), so a
+/// program is judged by where it meant to connect, and can still be found by it, even when forced DNS redirects it.
+const FILTER_PRIORITY: i32 = -110;
+
 /// The chains that hand new connections to the daemon's queue, or empty ones when nothing could be refused.
 fn filter_script(on: bool) -> String {
     [("filter_in", "input", "iifname"), ("filter_out", "output", "oifname")]
@@ -436,7 +440,7 @@ fn filter_script(on: bool) -> String {
             if on && *name == "filter_out" {
                 rule += &format!("add rule {TABLE} {name} oifname \"lo\" udp dport 53 {queue}\n");
             }
-            format!("table {TABLE} {{\n  chain {name} {{\n    type filter hook {hook} priority 0; policy accept;\n  }}\n}}\nflush chain {TABLE} {name}\n{rule}")
+            format!("table {TABLE} {{\n  chain {name} {{\n    type filter hook {hook} priority {FILTER_PRIORITY}; policy accept;\n  }}\n}}\nflush chain {TABLE} {name}\n{rule}")
         })
         .collect()
 }
@@ -606,6 +610,7 @@ mod tests {
         assert!(s.contains("hook input priority -150; policy accept;") && s.contains("hook output"));
         assert!(!s.contains("flush ruleset") && !s.contains("delete table"));
         let on = filter_script(true);
+        assert!(on.contains("hook output priority -110;"));
         assert!(on.contains("add rule inet rustwarden filter_out oifname != \"lo\" ct state new queue num 4242 bypass"));
         assert!(on.contains("flush chain inet rustwarden filter_in") && !filter_script(false).contains("queue"));
     }

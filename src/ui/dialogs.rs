@@ -231,7 +231,7 @@ impl RustWarden {
         let mut d = std::mem::take(&mut self.dest_draft);
         let mut dest_cols = std::mem::take(&mut self.dest_cols);
         let (mut save, mut remove, mut download) = (None, None, false);
-        let driver = crate::driver::in_use(&self.settings);
+        let driver = crate::driver::or_service(&self.settings);
         let dom = if driver { self.backend.domain_blocks() } else { Default::default() };
         let mut dd = std::mem::take(&mut self.domain_draft);
         let (mut dom_save, mut dom_remove, mut dom_import, mut dom_clear) = (None, None, None, false);
@@ -420,8 +420,12 @@ impl RustWarden {
                 if driver {
                     egui::Frame::NONE.fill(theme::card()).stroke(edge).corner_radius(8).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(egui::RichText::new("Block by domain (Driver mode)").font(theme::bold(15.0)).color(theme::text()));
-                        ui.label(egui::RichText::new("Stops every program on this PC from connecting to a domain and everything below it (example.com covers www.example.com). The driver drops the DNS lookup and the start of the HTTPS connection. Programs using encrypted DNS and Encrypted Client Hello can slip past, and QUIC isn't read.").font(theme::font(13.5)).color(theme::text_dim()));
+                        ui.label(egui::RichText::new(if cfg!(windows) { "Block by domain (Driver mode)" } else { "Block by domain" }).font(theme::bold(15.0)).color(theme::text()));
+                        ui.label(egui::RichText::new(if cfg!(windows) {
+                            "Stops every program on this PC from connecting to a domain and everything below it (example.com covers www.example.com). The driver drops the DNS lookup and the start of the HTTPS connection. Programs using encrypted DNS and Encrypted Client Hello can slip past, and QUIC isn't read."
+                        } else {
+                            "Stops every program on this PC from connecting to a domain and everything below it (example.com covers www.example.com). RustWarden's service drops the DNS lookup and the start of the HTTPS connection, while RustWarden runs. Programs using encrypted DNS and Encrypted Client Hello can slip past, and QUIC isn't read."
+                        }).font(theme::font(13.5)).color(theme::text_dim()));
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut dd.pattern).hint_text("ads.example.com").font(theme::font(14.0)).margin(egui::Margin::symmetric(10, 8)).desired_width(260.0));
                             if crate::widgets::pill_button(ui, None, "Block", false, 80.0).clicked() {
@@ -1374,7 +1378,7 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Ou
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (i, kind) in AlertKind::ALL.iter().enumerate() {
                             // Windows needs the driver for these, so they only appear in Driver mode with the driver installed.
-                            if matches!(*kind, AlertKind::InboundScan | AlertKind::RogueDhcp | AlertKind::TlsMismatch) && !crate::driver::watches_network(s) {
+                            if matches!(*kind, AlertKind::InboundScan | AlertKind::RogueDhcp | AlertKind::TlsMismatch) && !crate::driver::or_service(s) {
                                 continue;
                             }
                             let (name, on) = (kind.title(), kind.enabled(&s.alerts));
@@ -2422,15 +2426,30 @@ fn firewall_section(ui: &mut Ui, s: &mut Settings, live: bool, profiles: &(Vec<S
                     },
                     |ui| crate::widgets::small_toggle(ui, &mut s.allow_helper_tools),
                 );
-                // Needs the driver itself, not just Driver mode.
-                if s.app_mode == crate::settings::AppMode::Driver && crate::driver::ready() {
-                    c.row("Force DNS through my resolver", "Sends every program's DNS lookups (port 53) to the resolver below, whatever server they were aimed at, and makes the answers look as if the original server gave them. This closes DNS leaks. IPv4 and plain DNS only: encrypted DNS is not touched. The resolver must be reachable on your normal connection.", |ui| {
-                    crate::widgets::small_toggle(ui, &mut s.dns_enforce);
-                    ui.add_enabled(s.dns_enforce, egui::TextEdit::singleline(&mut s.dns_resolver).hint_text("1.1.1.1").desired_width(130.0));
-                    if s.dns_enforce && crate::live::dnsguard::parse_resolver(&s.dns_resolver).is_err() {
-                        ui.colored_label(ui.visuals().warn_fg_color, "Enter an IPv4 address");
+                // On Windows these need the driver itself, not just Driver mode.
+                if crate::driver::or_service(s) {
+                    let dns_help = if cfg!(windows) {
+                        "Sends every program's DNS lookups (port 53) to the resolver below, whatever server they were aimed at, and makes the answers look as if the original server gave them. This closes DNS leaks. IPv4 and plain DNS only: encrypted DNS is not touched. The resolver must be reachable on your normal connection."
+                    } else {
+                        "Sends every program's DNS lookups (port 53) to the resolver below, whatever server they were aimed at, while RustWarden runs. This closes DNS leaks. IPv4 and plain DNS only: encrypted DNS is not touched. The resolver must be reachable on your normal connection."
+                    };
+                    c.row("Force DNS through my resolver", dns_help, |ui| {
+                        crate::widgets::small_toggle(ui, &mut s.dns_enforce);
+                        ui.add_enabled(s.dns_enforce, egui::TextEdit::singleline(&mut s.dns_resolver).hint_text("1.1.1.1").desired_width(130.0));
+                        if s.dns_enforce && crate::live::dnsguard::parse_resolver(&s.dns_resolver).is_err() {
+                            ui.colored_label(ui.visuals().warn_fg_color, "Enter an IPv4 address");
+                        }
+                    });
+                    // Windows has this with the other driver settings.
+                    if !cfg!(windows) {
+                        c.row(
+                            "QUIC fallback (programs)",
+                            "Blocks QUIC (HTTP/3, UDP port 443) for these programs, separated by commas (for example chrome, firefox), so they use HTTPS over TCP. There the server name is in the open, which is what Block by domain reads.",
+                            |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut s.quic_fallback).hint_text("chrome, firefox").desired_width(230.0));
+                            },
+                        );
                     }
-                });
                 }
                 if live {
                     let restore_help = if cfg!(windows) {

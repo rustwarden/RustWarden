@@ -144,6 +144,13 @@ impl Domains {
         self.clear_list()
     }
 
+    #[cfg(not(windows))]
+    pub fn stop(&self) {
+        // Without the service there is nothing blocking to lift.
+        let _ = crate::sys::netrules::set_domains(&[]);
+    }
+
+    #[cfg(windows)]
     pub fn stop(&self) {
         let mut running = lock(&self.running);
         if let Some(r) = running.take() {
@@ -159,14 +166,15 @@ impl Domains {
         let rules = self.shared.open_db().map(|db| load_rules(&db)).unwrap_or_default();
         let domains: Vec<String> = rules.into_iter().filter(|r| r.enabled).map(|r| r.pattern).chain(lock(&self.list).iter().cloned()).collect();
         let matcher = Matcher::new(domains);
-        let driver = self.shared.settings().app_mode == crate::settings::AppMode::Driver;
+        // Linux's service blocks without a driver mode.
+        let driver = !cfg!(windows) || self.shared.settings().app_mode == crate::settings::AppMode::Driver;
         let (text, problem) = if !driver {
             self.stop();
             ("Blocking by domain needs Driver mode.".to_owned(), false)
         } else if matcher.is_empty() {
             self.stop();
             ("Nothing to block yet.".to_owned(), false)
-        } else if !self.shared.elevated {
+        } else if cfg!(windows) && !self.shared.elevated {
             self.stop();
             ("Needs administrator rights to apply.".to_owned(), true)
         } else {
@@ -178,6 +186,14 @@ impl Domains {
         *lock(&self.status) = (text, problem);
     }
 
+    #[cfg(not(windows))]
+    fn apply(&self, matcher: Matcher) -> Result<(), String> {
+        let blocked = crate::sys::netrules::set_domains(&matcher.domains().collect::<Vec<_>>())?;
+        self.blocked.store(blocked, Ordering::Relaxed);
+        Ok(())
+    }
+
+    #[cfg(windows)]
     fn apply(&self, matcher: Matcher) -> Result<(), String> {
         let mut running = lock(&self.running);
         if let Some(r) = running.as_ref()

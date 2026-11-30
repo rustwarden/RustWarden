@@ -73,9 +73,9 @@ pub fn ready() -> bool {
     state() == DriverState::Ready
 }
 
-/// The port scan, second DHCP server and TLS fingerprint alerts can work: on Windows they need the driver, on Linux
-/// RustWarden's service watches the network itself.
-pub fn watches_network(s: &crate::settings::Settings) -> bool {
+/// A Driver mode feature that Linux's service does by itself (network watch alerts, blocking by domain, forced DNS)
+/// is offered: always on Linux, on Windows only in Driver mode with the driver installed.
+pub fn or_service(s: &crate::settings::Settings) -> bool {
     !cfg!(windows) || in_use(s)
 }
 

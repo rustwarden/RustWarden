@@ -57,18 +57,38 @@ fn decide(p: &netpkt::Parsed, outbound: bool, resolver: Ipv4Addr, pending: &mut 
     }
 }
 
+#[cfg(windows)]
 struct Running {
     handle: Arc<Handle>,
     thread: std::thread::JoinHandle<()>,
     resolver: Ipv4Addr,
 }
 
+/// Linux's service does the redirecting; nothing runs here.
+#[cfg(not(windows))]
+#[derive(Default)]
+pub struct Guard {}
+
+#[cfg(not(windows))]
+impl Guard {
+    pub fn stop(&self) {
+        let _ = crate::sys::netrules::set_dns(None);
+    }
+
+    /// Starts, retargets or stops the redirect so it matches `resolver` (None = off).
+    pub fn apply(&self, resolver: Option<Ipv4Addr>) -> Result<(), String> {
+        crate::sys::netrules::set_dns(resolver)
+    }
+}
+
+#[cfg(windows)]
 #[derive(Default)]
 pub struct Guard {
     running: Mutex<Option<Running>>,
     redirected: Arc<AtomicU64>,
 }
 
+#[cfg(windows)]
 impl Guard {
     pub fn stop(&self) {
         if let Some(r) = lock(&self.running).take() {
@@ -99,6 +119,7 @@ impl Guard {
     }
 }
 
+#[cfg(windows)]
 fn packet_loop(h: &Handle, resolver: Ipv4Addr, count: &AtomicU64) {
     let (mut buf, mut addr) = (vec![0u8; wd::MAX_PACKET], Address::zeroed());
     let mut pending = Pending::new();
@@ -131,7 +152,7 @@ pub fn run(shared: Arc<Shared>, guard: Arc<Guard>) {
 
 pub fn refresh(shared: &Shared, guard: &Guard) {
     let s = shared.settings();
-    let wanted = s.app_mode == crate::settings::AppMode::Driver && s.dns_enforce && shared.elevated;
+    let wanted = if cfg!(windows) { s.app_mode == crate::settings::AppMode::Driver && s.dns_enforce && shared.elevated } else { s.dns_enforce };
     let note = if !wanted {
         let _ = guard.apply(None);
         None

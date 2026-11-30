@@ -485,9 +485,11 @@ pub fn run() -> i32 {
         account(&accounting);
     });
     eprintln!("rustwarden daemon {} listening on {SOCKET}", env!("CARGO_PKG_VERSION"));
+    let net_rules = crate::sys::netrules::NetRules::default();
     let handler: Handler = Arc::new(move |method, params| match method {
         "conn.kill" => kill_connection(params),
         m if m.starts_with("fw.") => firewall.call(m, params),
+        m if m.starts_with("net.") => net_rules.call(m, params),
         m if m.starts_with("qos.") => firewall.limit(m, params),
         m => handle(m, params),
     });

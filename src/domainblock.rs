@@ -104,6 +104,12 @@ impl Matcher {
         self.set.len()
     }
 
+    /// The blocked domains, for handing the set to Linux's service.
+    #[cfg(not(windows))]
+    pub fn domains(&self) -> impl Iterator<Item = &String> {
+        self.set.iter()
+    }
+
     /// Whether `host` or any parent domain of it is in the set.
     pub fn blocks(&self, host: &str) -> bool {
         let host = host.trim_end_matches('.').to_ascii_lowercase();

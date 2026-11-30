@@ -65,7 +65,7 @@ impl Limits {
     /// The `nft` script that puts the limits in `table`, replacing what was there.
     pub fn nft_script(&self, table: &str) -> String {
         let mut script = String::new();
-        // After the connection hook (priority 0), which sets the packet's mark; it is copied to the connection.
+        // After the connection hook (before this), which sets the packet's mark; it is copied to the connection.
         for (chain, hook, priority) in [("mark_in", "input", 1), ("mark_out", "output", 1), ("limit_in", "input", 2), ("limit_out", "output", 2)] {
             script += &format!("table {table} {{\n  chain {chain} {{\n    type filter hook {hook} priority {priority}; policy accept;\n  }}\n}}\nflush chain {table} {chain}\n");
         }

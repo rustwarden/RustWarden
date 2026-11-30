@@ -121,6 +121,7 @@ pub fn message(kind: u16, flags: u16, resource: u16, attributes: &[(u16, &[u8])]
 }
 
 pub struct Queue {
+    number: u16,
     fd: OwnedFd,
     buf: Vec<u8>,
 }
@@ -128,6 +129,12 @@ pub struct Queue {
 impl Queue {
     /// Takes the queue. Root only; fails if another process holds it.
     pub fn bind() -> Result<Queue, String> {
+        // The first 128 bytes (the headers) are enough.
+        Self::bind_group(QUEUE, 128)
+    }
+
+    /// Takes the queue `number`, copying the first `bytes` bytes of each packet.
+    pub fn bind_group(number: u16, bytes: u32) -> Result<Queue, String> {
         let failed = |what: &str, e: std::io::Error| format!("can't watch new connections: {what} ({e})");
         // SAFETY: a plain socket call; the descriptor is owned from here on.
         let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, NETLINK_NETFILTER) };
@@ -135,13 +142,13 @@ impl Queue {
             return Err(failed("socket", std::io::Error::last_os_error()));
         }
         // SAFETY: `fd` is a fresh descriptor nothing else owns.
-        let mut q = Queue { fd: unsafe { OwnedFd::from_raw_fd(fd) }, buf: vec![0; 128 * 1024] };
-        // Bind the queue; copy the first 128 bytes (the headers); let connections through if the queue overflows.
+        let mut q = Queue { number, fd: unsafe { OwnedFd::from_raw_fd(fd) }, buf: vec![0; 128 * 1024] };
+        // Bind the queue; say how much to copy; let packets through if the queue overflows.
         let command = [1u8, 0, 0, 0];
-        let params = [&128u32.to_be_bytes()[..], &[2]].concat();
+        let params = [&bytes.to_be_bytes()[..], &[2]].concat();
         let fail_open = 1u32.to_be_bytes();
         for attributes in [vec![(NFQA_CFG_CMD, &command[..])], vec![(NFQA_CFG_PARAMS, &params[..]), (NFQA_CFG_MASK, &fail_open[..]), (NFQA_CFG_FLAGS, &fail_open[..])]] {
-            q.send(&message(CONFIG, NLM_F_REQUEST | NLM_F_ACK, QUEUE, &attributes)).map_err(|e| failed("setup", e))?;
+            q.send(&message(CONFIG, NLM_F_REQUEST | NLM_F_ACK, number, &attributes)).map_err(|e| failed("setup", e))?;
             let n = q.receive().map_err(|e| failed("setup", e))?;
             let reply = &q.buf[..n];
             let kind = reply.get(4..6).map(|k| u16::from_ne_bytes([k[0], k[1]]));
@@ -175,12 +182,29 @@ impl Queue {
         if mark != 0 {
             attributes.push((NFQA_MARK, &mark_bytes[..]));
         }
-        self.send(&message(VERDICT, NLM_F_REQUEST, QUEUE, &attributes))
+        self.send(&message(VERDICT, NLM_F_REQUEST, self.number, &attributes))
     }
 
     /// Answers queued connections with `decide` (whether to let it go, and the mark to give it, 0 for none) until the
     /// socket fails. A packet that can't be read is let through.
-    pub fn run(mut self, mut decide: impl FnMut(&Packet) -> (bool, u32)) -> Result<(), String> {
+    pub fn run(self, mut decide: impl FnMut(&Packet) -> (bool, u32)) -> Result<(), String> {
+        self.answer(|body| match packet(body)? {
+            Ok(p) => Some((p.id, decide(&p))),
+            Err(id) => Some((id, (true, 0))),
+        })
+    }
+
+    /// Like [`Queue::run`], deciding from each packet's bytes.
+    pub fn run_payloads(self, mut allow: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
+        self.answer(|body| {
+            let id = attrs(body).find(|a| a.0 == NFQA_PACKET_HDR).and_then(|a| a.1.get(..4)?.try_into().ok()).map(u32::from_be_bytes)?;
+            let payload = attrs(body).find(|a| a.0 == NFQA_PAYLOAD).map_or(&[][..], |a| a.1);
+            Some((id, (allow(payload), 0)))
+        })
+    }
+
+    /// Gives each queued message the verdict `verdict_for` returns for it.
+    fn answer(mut self, mut verdict_for: impl FnMut(&[u8]) -> Option<(u32, (bool, u32))>) -> Result<(), String> {
         loop {
             let n = match self.receive() {
                 Ok(n) => n,
@@ -196,11 +220,7 @@ impl Queue {
                     break;
                 }
                 if u16::from_ne_bytes(self.buf[at + 4..at + 6].try_into().unwrap_or_default()) == PACKET {
-                    match packet(&self.buf[at + 20..at + len]) {
-                        Some(Ok(p)) => verdicts.push((p.id, decide(&p))),
-                        Some(Err(id)) => verdicts.push((id, (true, 0))),
-                        None => {}
-                    }
+                    verdicts.extend(verdict_for(&self.buf[at + 20..at + len]));
                 }
                 at += (len + 3) & !3;
             }

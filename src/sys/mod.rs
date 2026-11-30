@@ -113,6 +113,9 @@ pub mod netinfo;
 #[cfg(not(windows))]
 #[path = "linux/netinfo.rs"]
 pub mod netinfo;
+#[cfg(not(windows))]
+#[path = "linux/netrules.rs"]
+pub mod netrules;
 /// Linux only: the daemon's hook on new connections.
 #[cfg(not(windows))]
 #[path = "linux/nfqueue.rs"]

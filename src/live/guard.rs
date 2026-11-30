@@ -274,8 +274,7 @@ fn reconcile(shared: &Shared, fw: &FwController, st: &mut State, applied: &mut b
         wanted.extend(doh_specs());
     }
     if !s.quic_fallback.trim().is_empty()
-        && s.app_mode == crate::settings::AppMode::Driver
-        && crate::driver::ready()
+        && crate::driver::or_service(&s)
         && let Ok(db) = shared.open_db()
     {
         let known: Vec<String> = db.apps().unwrap_or_default().into_iter().map(|a| a.path).filter(|p| !p.is_empty()).collect();

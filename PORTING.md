@@ -22,17 +22,22 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
 - Popups: real windows placed bottom right by the GNOME extension in `assets/linux/gnome-extension` (they start 1x1 and grow once
   placed; the menu closes when it loses focus). Without the extension: in-window cards plus notifications (untried since).
 - Network watch alerts: the daemon copies incoming connection attempts and DHCP replies (NFLOG group 4245) and reads the TLS
-  fingerprints, publishes them as `watch` events, and the window judges them (`live/sniff.rs` `follow_daemon`). TLS mismatch checked
-  live; port scan and second DHCP server wait on `~/rustwarden-dev-tools/watch_test.sh` (needs sudo).
+  fingerprints, publishes them as `watch` events, and the window judges them (`live/sniff.rs` `follow_daemon`). TLS mismatch and port
+  scan alerts checked live; both DHCP offers reached the window (its virtual-adapter note not seen by eye).
+- Block by domain, forced DNS (`sys/linux/netrules.rs`: packet queue 4246 and a NAT chain) and QUIC fallback: daemon side checked
+  live (`~/rustwarden-dev-tools/netrules_test.py`), the Settings rows not by eye. Nothing is saved in the daemon: a crashed window
+  leaves them until its next start or a daemon restart. The firewall's queue chains sit at priority -110, before address translation.
+- Router discovery for plugins (UPnP, shared file) and alerts to the journal (`journalctl -t RustWarden`): unit tests only.
+- Windows wording replaced; "import another firewall app's rules" hidden.
 - Tests or probes only: change alerts, theme and accent, ping, start at login, file dialogs, program names and icons (probed),
   wallpaper export.
 
 ### Left to do
 1. *Fixed:* a stopped window (log out, `systemctl stop`) now ends Prompt and Block All. A crashed one still leaves blocking on until
    its next start, as on Windows.
-2. Remaining parity (packet capture is done and checked live; its menu entry not by eye): DNS enforcement (Windows does it in the driver); a services view (systemd); UPnP; event log (journald); thinkbroadband sign-in (WebKitGTK, or
-   hide the plugin); hide any control that still can't work; Windows wording in alerts
-   ("Remote Desktop session", "Task Scheduler").
+2. Remaining parity: thinkbroadband sign-in (WebKitGTK); a simulated bad connection (Windows: delay and loss in the driver);
+   hide any control that still can't work. No services view is needed: Windows splits shared `svchost.exe` processes by service,
+   and every Linux service is its own program.
 3. Smaller gaps: refused connections time out rather than fail at once; limits drop rather than delay; Connections lists TCP only;
    popups show in the dock while open; no Linux update notice; the first run after the change monitors arrived raises one alert per
    startup entry; snap programs recorded before stable paths appear twice (development databases only).
