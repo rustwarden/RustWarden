@@ -203,7 +203,7 @@ pub struct Owners {
     bound: HashMap<(u8, SocketAddr), u32>,
 }
 
-fn canonical(a: SocketAddr) -> SocketAddr {
+pub fn canonical(a: SocketAddr) -> SocketAddr {
     SocketAddr::new(a.ip().to_canonical(), a.port())
 }
 

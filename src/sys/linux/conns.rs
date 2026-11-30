@@ -194,24 +194,91 @@ pub fn listeners() -> Result<Vec<Listener>, String> {
     Ok(all_sockets().into_iter().filter(|s| s.state == 10).map(|s| Listener { pid: owners.get(&s.inode).copied().unwrap_or(0), addr: s.local.ip(), port: s.local.port() }).collect())
 }
 
-/// Every TCP connection that has a remote end (listeners are skipped). Per-connection byte counts need conntrack
-/// accounting and come with the daemon, so `bytes` is `None` for now.
+/// Every TCP connection that has a remote end (listeners are skipped), with the bytes the kernel has counted on it.
 pub fn table(_elevated: bool) -> Result<Vec<ConnRow>, String> {
     let owners = owners();
+    let counted: HashMap<(SocketAddr, SocketAddr), (u64, u64)> = super::etw::sockdiag::dump().unwrap_or_default().into_iter().map(|d| ((d.local, d.remote), (d.received, d.sent))).collect();
     Ok(all_sockets()
         .into_iter()
         .filter(has_remote)
-        .filter_map(|s| Some(ConnRow { pid: owners.get(&s.inode).copied().unwrap_or(0), local: s.local, remote: s.remote, state: state_of(s.state)?, bytes: None, started: None }))
+        .filter_map(|s| {
+            let bytes = counted.get(&(s.local, s.remote)).copied();
+            Some(ConnRow { pid: owners.get(&s.inode).copied().unwrap_or(0), local: s.local, remote: s.remote, state: state_of(s.state)?, bytes, started: None })
+        })
         .collect())
 }
 
-/// Ending a connection needs `SOCK_DESTROY` (the daemon, later); until then the button is hidden.
-pub fn killable(_r: &ConnRow) -> bool {
-    false
+/// Whether a connection can be ended now: the daemon does it.
+pub fn killable(r: &ConnRow) -> bool {
+    r.state != TcpState::Listen && super::firewall::available()
 }
 
-pub fn kill(_r: &ConnRow) -> Result<(), String> {
-    Err("Ending a connection isn't supported on Linux yet".into())
+/// Resets one connection (the application sees it drop).
+pub fn kill(r: &ConnRow) -> Result<(), String> {
+    let params = serde_json::json!({ "proto": 6, "local": r.local, "remote": r.remote });
+    crate::daemon::request(std::path::Path::new(crate::daemon::SOCKET), "conn.kill", params).map(|_| ())
+}
+
+const SOCK_DESTROY: u16 = 21;
+
+/// The kernel's request to close one socket: a netlink header and an `inet_diag_req_v2` naming it.
+fn destroy_request(proto: u8, local: SocketAddr, remote: SocketAddr) -> Vec<u8> {
+    let mut m = Vec::with_capacity(72);
+    m.extend_from_slice(&72u32.to_ne_bytes());
+    m.extend_from_slice(&SOCK_DESTROY.to_ne_bytes());
+    m.extend_from_slice(&5u16.to_ne_bytes()); // NLM_F_REQUEST | NLM_F_ACK
+    m.extend_from_slice(&[0; 8]);
+    m.extend_from_slice(&[if local.is_ipv4() { 2 } else { 10 }, proto, 0, 0]);
+    m.extend_from_slice(&u32::MAX.to_ne_bytes()); // any state
+    m.extend_from_slice(&local.port().to_be_bytes());
+    m.extend_from_slice(&remote.port().to_be_bytes());
+    for ip in [local.ip(), remote.ip()] {
+        let mut bytes = [0u8; 16];
+        match ip {
+            IpAddr::V4(a) => bytes[..4].copy_from_slice(&a.octets()),
+            IpAddr::V6(a) => bytes = a.octets(),
+        }
+        m.extend_from_slice(&bytes);
+    }
+    m.extend_from_slice(&[0; 4]); // any interface
+    m.extend_from_slice(&[0xff; 8]); // INET_DIAG_NOCOOKIE
+    m
+}
+
+/// Closes the socket with exactly these addresses, as the kernel lists them. Needs `CAP_NET_ADMIN`.
+fn destroy_socket(proto: u8, local: SocketAddr, remote: SocketAddr) -> Result<(), String> {
+    let request = destroy_request(proto, local, remote);
+    // SAFETY: plain socket calls on an fd closed before returning; the buffers outlive each call.
+    let code = unsafe {
+        let fd = libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 4 /* NETLINK_SOCK_DIAG */);
+        if fd < 0 {
+            return Err(format!("can't reach the kernel ({})", std::io::Error::last_os_error()));
+        }
+        let mut reply = [0u8; 256];
+        let sent = libc::send(fd, request.as_ptr().cast(), request.len(), 0);
+        let n = if sent < 0 { -1 } else { libc::recv(fd, reply.as_mut_ptr().cast(), reply.len(), 0) };
+        let failed = std::io::Error::last_os_error();
+        libc::close(fd);
+        if n < 20 {
+            return Err(format!("the kernel didn't answer ({failed})"));
+        }
+        i32::from_ne_bytes([reply[16], reply[17], reply[18], reply[19]])
+    };
+    if code == 0 { Ok(()) } else { Err(format!("couldn't end the connection ({})", std::io::Error::from_raw_os_error(-code))) }
+}
+
+fn plain(a: SocketAddr) -> SocketAddr {
+    SocketAddr::new(a.ip().to_canonical(), a.port())
+}
+
+/// Ends the TCP connections between these two ends, however the kernel files them (an IPv4 connection may belong to an
+/// IPv6 socket). For the daemon.
+pub fn destroy(local: SocketAddr, remote: SocketAddr) -> Result<(), String> {
+    let found: Vec<_> = super::etw::sockdiag::dump()?.into_iter().filter(|d| plain(d.local) == plain(local) && plain(d.remote) == plain(remote)).collect();
+    if found.is_empty() {
+        return Err("That connection has already closed".into());
+    }
+    found.into_iter().try_for_each(|d| destroy_socket(6, d.local, d.remote))
 }
 
 #[cfg(test)]
@@ -253,5 +320,20 @@ mod tests {
         let rows = table(false).unwrap();
         let row = rows.iter().find(|r| r.local == c.local_addr().unwrap()).expect("row");
         assert_eq!((row.state, row.pid), (TcpState::Established, std::process::id()));
+    }
+}
+
+#[cfg(test)]
+mod destroy_tests {
+    use super::*;
+
+    #[test]
+    fn the_request_names_one_socket() {
+        let m = destroy_request(6, "10.0.0.2:50000".parse().unwrap(), "1.2.3.4:443".parse().unwrap());
+        assert_eq!((m.len(), m[16], m[17]), (72, 2, 6));
+        assert_eq!(&m[24..28], [0xc3, 0x50, 0x01, 0xbb]);
+        assert_eq!((&m[28..32], &m[44..48]), (&[10, 0, 0, 2][..], &[1, 2, 3, 4][..]));
+        assert_eq!(&m[64..], [0xff; 8]);
+        assert_eq!(destroy_request(6, "[::1]:1".parse().unwrap(), "[::1]:2".parse().unwrap())[16], 10);
     }
 }

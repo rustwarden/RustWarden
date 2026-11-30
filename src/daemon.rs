@@ -172,6 +172,27 @@ pub fn handle(method: &str, _params: &Value) -> Result<Value, String> {
 /// Requests that change the rules.
 const FIREWALL_CHANGES: &[&str] = &["fw.add", "fw.remove", "fw.enable", "fw.restore", "fw.adopt", "fw.set_default"];
 
+/// Closes the open connections of programs a rule now blocks, as Windows does when its rules change.
+fn end_blocked(rules: &Store) {
+    let Ok(sockets) = crate::sys::etw::sockdiag::dump() else { return };
+    let owners = conntrack::Owners::read();
+    for s in sockets {
+        let (local, remote) = (conntrack::canonical(s.local), conntrack::canonical(s.remote));
+        let pid = owners.pid(conntrack::TCP, local, remote);
+        let Some(program) = (pid != 0).then(|| crate::sys::apps::pid_path(pid)).flatten() else { continue };
+        let conn = Conn { outbound: true, program: Some(&program), proto: conntrack::TCP, local, remote, interface: None };
+        if !remote.ip().is_loopback() && rules.program_blocked(&conn) {
+            let _ = crate::sys::conns::destroy(local, remote);
+        }
+    }
+}
+
+/// Ends one connection the window named.
+fn kill_connection(params: &Value) -> Result<Value, String> {
+    let address = |key: &str| serde_json::from_value::<std::net::SocketAddr>(params[key].clone()).map_err(|_| format!("'{key}' is missing"));
+    crate::sys::conns::destroy(address("local")?, address("remote")?).map(|()| Value::Null)
+}
+
 /// The rules, shared by the requests that edit them and the thread that applies them to new connections.
 #[derive(Clone)]
 struct Firewall {
@@ -183,6 +204,9 @@ impl Firewall {
         let mut rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
         let store = rules.as_mut().map_err(|e| e.clone())?;
         let reply = store.call(method, params)?;
+        if matches!(method, "fw.add" | "fw.enable" | "fw.restore") {
+            end_blocked(store);
+        }
         if FIREWALL_CHANGES.contains(&method) {
             conntrack::nft(&store.nft_script(conntrack::TABLE)).map_err(|e| format!("The rule is saved but couldn't be fully applied: {e}"))?;
         }
@@ -379,7 +403,11 @@ pub fn run() -> i32 {
         account(&accounting);
     });
     eprintln!("rustwarden daemon {} listening on {SOCKET}", env!("CARGO_PKG_VERSION"));
-    let handler: Handler = Arc::new(move |method, params| if method.starts_with("fw.") { firewall.call(method, params) } else { handle(method, params) });
+    let handler: Handler = Arc::new(move |method, params| match method {
+        "conn.kill" => kill_connection(params),
+        m if m.starts_with("fw.") => firewall.call(m, params),
+        m => handle(m, params),
+    });
     serve(listener, hub, handler, is_admin);
     0
 }

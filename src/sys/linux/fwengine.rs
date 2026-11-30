@@ -256,6 +256,14 @@ impl Store {
         script
     }
 
+    /// Whether a rule blocking this very program matches, whichever way the connection was made.
+    pub fn program_blocked(&self, c: &Conn) -> bool {
+        [true, false].iter().any(|outbound| {
+            let c = Conn { outbound: *outbound, ..c.clone() };
+            self.saved.rules.iter().any(|r| r.block && r.program.is_some() && matches(r, &c))
+        })
+    }
+
     fn listed(&self, keep: impl Fn(&RuleSpec) -> bool) -> Vec<Rule> {
         self.saved
             .rules

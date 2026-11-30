@@ -846,7 +846,7 @@ impl Backend for LiveBackend {
     }
 
     fn kill_connection(&self, c: &LiveConn) -> Result<String, String> {
-        if !self.shared.elevated {
+        if crate::sys::CAN_ELEVATE && !self.shared.elevated {
             return Err("Ending a connection needs administrator rights. Use \"Restart as administrator\".".into());
         }
         if c.state == "UDP" {

@@ -167,8 +167,9 @@ impl RustWarden {
         }
 
         // Ending a connection and blocking an address both change the system: administrator only in Live mode.
-        let may_act = !self.caps.live || self.caps.elevated;
-        let no_admin = "Needs administrator rights. Use \"Restart as administrator\".";
+        // On Linux the daemon does both, whatever rights the window has.
+        let may_act = !self.caps.live || if crate::sys::CAN_ELEVATE { self.caps.elevated } else { self.caps.firewall_write };
+        let no_admin = crate::sys::FIREWALL_UNAVAILABLE;
         let mut act = None;
         let mut toggle: Option<String> = None;
         let mut sort = self.conns.sort;
