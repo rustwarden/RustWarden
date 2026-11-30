@@ -1,5 +1,5 @@
 //! thinkbroadband sits behind a Cloudflare browser check that `curl` can't pass, so the site is
-//! reached through a real browser engine (WebView2) in a helper process: this same exe started
+//! reached through a real browser engine (WebView2, or WebKitGTK on Linux) in a helper process: this same exe started
 //! with `--tbb-browser`. Its profile folder keeps the sign-in between runs.
 //!
 //! `--tbb-browser login`          shows a window until the user is signed in (exit 0).
@@ -81,7 +81,7 @@ pub fn run(args: &[String]) -> i32 {
     let (p1, p2) = (event_loop.create_proxy(), event_loop.create_proxy());
     let mut ctx = WebContext::new(Some(profile_dir()));
     let start = if login { format!("{HOST}{LOGIN}") } else { format!("{HOST}{START}") };
-    let webview = match WebViewBuilder::new_with_web_context(&mut ctx)
+    let builder = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_url(start)
         .with_on_page_load_handler(move |e, url| {
             if matches!(e, PageLoadEvent::Finished) {
@@ -90,12 +90,8 @@ pub fn run(args: &[String]) -> i32 {
         })
         .with_ipc_handler(move |r| {
             let _ = p2.send_event(Ev::Msg(r.into_body()));
-        })
-        .build(&window)
-    {
-        Ok(w) => w,
-        Err(_) => return 3,
-    };
+        });
+    let Some(webview) = embed(builder, &window) else { return 3 };
     if !login {
         let proxy = event_loop.create_proxy();
         std::thread::spawn(move || {
@@ -169,6 +165,20 @@ pub fn run(args: &[String]) -> i32 {
     })
 }
 
+/// Puts the web view into the window.
+#[cfg(windows)]
+fn embed(builder: WebViewBuilder, window: &tao::window::Window) -> Option<wry::WebView> {
+    builder.build(window).ok()
+}
+
+/// Puts the web view into the window. Wayland has no window handle to build on, so it goes into the window's GTK box.
+#[cfg(not(windows))]
+fn embed(builder: WebViewBuilder, window: &tao::window::Window) -> Option<wry::WebView> {
+    use tao::platform::unix::WindowExtUnix;
+    use wry::WebViewBuilderExtUnix;
+    builder.build_gtk(window.default_vbox()?).ok()
+}
+
 /// Opens the sign-in window and waits for it; `Err` when it was closed without signing in.
 pub fn sign_in() -> Result<(), String> {
     let status = wait(helper(&["login"])).map_err(|e| format!("Can't open the sign-in window: {e}"))?;
@@ -197,7 +207,7 @@ pub fn fetch(urls: &[String]) -> Result<Vec<(u16, String)>, String> {
         Some(2) => Err(NEED_LOGIN.to_owned()),
         // A slow answer (or Cloudflare's check) is not a sign-out: the next poll tries again.
         Some(4) => Err("thinkbroadband was too slow to answer (or the extra check wasn't completed); trying again later.".to_owned()),
-        c => Err(format!("The browser helper failed ({c:?}). WebView2 may be missing.")),
+        c => Err(format!("The browser helper failed ({c:?}). {} may be missing.", if cfg!(windows) { "WebView2" } else { "WebKitGTK" })),
     });
     let out = result.and_then(|()| {
         (0..urls.len())

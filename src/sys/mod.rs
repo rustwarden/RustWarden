@@ -174,10 +174,6 @@ pub mod watch;
 #[cfg(not(windows))]
 #[path = "linux/watch.rs"]
 pub mod watch;
-#[cfg(windows)]
-pub mod webview;
-#[cfg(not(windows))]
-#[path = "linux/webview.rs"]
 pub mod webview;
 #[cfg(windows)]
 pub mod wfp;
