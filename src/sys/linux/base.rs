@@ -8,6 +8,9 @@ pub fn tool(name: &str) -> std::process::Command {
 }
 
 /// Whether this process runs as root.
+/// The window never restarts itself as root: the daemon does the privileged work, so nothing offers it.
+pub const CAN_ELEVATE: bool = false;
+
 pub fn is_elevated() -> bool {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() == 0 }

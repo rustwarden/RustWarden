@@ -485,6 +485,12 @@ impl Collector {
     }
 }
 
+/// Whether to start the per-program traffic feed. Where the window can't be elevated (Linux) the feed comes from the
+/// daemon, or from this user's own sockets without it; elsewhere it needs administrator rights.
+fn measures_per_app(elevated: bool, can_elevate: bool) -> bool {
+    elevated || !can_elevate
+}
+
 pub fn run(shared: Arc<Shared>) {
     let db = match shared.open_db() {
         Ok(db) => db,
@@ -521,7 +527,7 @@ pub fn run(shared: Arc<Shared>) {
     c.refresh_locals();
 
     let (tx, rx) = mpsc::sync_channel::<NetEvent>(200_000);
-    let session = if shared.elevated {
+    let session = if measures_per_app(shared.elevated, crate::sys::CAN_ELEVATE) {
         match EtwSession::start(tx) {
             Ok(s) => {
                 shared.state().etw = true;
@@ -623,6 +629,13 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn per_app_traffic_needs_elevation_only_where_the_window_can_get_it() {
+        assert!(measures_per_app(true, true));
+        assert!(!measures_per_app(false, true), "Windows without administrator rights");
+        assert!(measures_per_app(false, false), "Linux: the daemon, or the user's own sockets");
     }
 
     #[test]

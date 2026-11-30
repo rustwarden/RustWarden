@@ -277,7 +277,7 @@ impl Backend for LiveBackend {
 
     fn status(&self) -> Vec<StatusNote> {
         let mut notes = self.shared.notes();
-        if !self.shared.elevated {
+        if crate::sys::CAN_ELEVATE && !self.shared.elevated {
             notes.push(StatusNote::warn("Not running as administrator: firewall rules are read-only"));
         }
         notes

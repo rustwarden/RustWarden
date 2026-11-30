@@ -50,6 +50,9 @@ pub fn redirection_guard() {
     let _ = unsafe { SetProcessMitigationPolicy(ProcessRedirectionTrustPolicy, (&raw const enforce).cast(), size_of::<u32>()) };
 }
 
+/// Whether the window can restart itself with administrator rights, which it needs for the privileged work.
+pub const CAN_ELEVATE: bool = true;
+
 /// Whether this process runs with an elevated token.
 pub fn is_elevated() -> bool {
     unsafe {

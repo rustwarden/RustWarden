@@ -1238,7 +1238,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
         let Some(first) = warns.first() else { return };
         let text = if warns.len() > 1 { format!("{}  (+{} more)", first.text, warns.len() - 1) } else { first.text.clone() };
         let all = self.notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>().join("\n");
-        let elevate = !self.caps.elevated;
+        let elevate = crate::sys::CAN_ELEVATE && !self.caps.elevated;
         let mut restart = false;
         let mut install = false;
         let offer_install = elevate && !self.service && !cfg!(debug_assertions);
@@ -1329,7 +1329,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
             ui.spacing_mut().item_spacing.y = 0.0;
             let row = |ui: &mut Ui, icon, label: &str| widgets::brand_menu_row(ui, icon, label).clicked();
             if self.settings.mode == Mode::Live {
-                if !self.caps.elevated && row(ui, Icon::Shield, "Restart as administrator") {
+                if crate::sys::CAN_ELEVATE && !self.caps.elevated && row(ui, Icon::Shield, "Restart as administrator") {
                     self.restart_as_admin(&ctx);
                     ui.close();
                 }
