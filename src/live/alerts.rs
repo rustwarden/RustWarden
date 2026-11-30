@@ -6,6 +6,17 @@ use crate::settings::{AlertLevel, AlertOpts, AlertSwitches, Settings};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 
+/// A text about an alert that Windows can only raise in Driver mode, which it says there.
+macro_rules! driver_text {
+    ($text:literal, $windows:literal) => {{
+        #[cfg(windows)]
+        let text = concat!($text, $windows);
+        #[cfg(not(windows))]
+        let text = $text;
+        text
+    }};
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AlertKind {
     FirstActivity,
@@ -221,11 +232,11 @@ impl AlertKind {
             Self::AnomalyContact => "Behaviour: new country, network or domain",
             Self::AnomalyVolume => "Behaviour: traffic spike",
             Self::AnomalyHour => "Behaviour: unusual hour",
-            Self::InboundScan => "Inbound port scan and flood (Driver mode)",
+            Self::InboundScan => driver_text!("Inbound port scan and flood", " (Driver mode)"),
             Self::Beaconing => "Beaconing detection",
             Self::DnsTunnel => "DNS tunnelling detection",
-            Self::RogueDhcp => "Rogue DHCP server detection (Driver mode)",
-            Self::TlsMismatch => "TLS fingerprint check (Driver mode)",
+            Self::RogueDhcp => driver_text!("Rogue DHCP server detection", " (Driver mode)"),
+            Self::TlsMismatch => driver_text!("TLS fingerprint check", " (Driver mode)"),
         }
     }
 
@@ -311,14 +322,19 @@ impl AlertKind {
             }
             Self::AnomalyVolume => "Notify me when an app moves far more data in a day than its usual amount. Needs the behaviour baseline (Options tab above).",
             Self::AnomalyHour => "Notify me when an app is active at an hour of the day it is almost never active. Needs the behaviour baseline (Options tab above).",
-            Self::InboundScan => "Notify me when one address tries many different ports on this PC in a few seconds (a port scan), or when connection attempts arrive in a flood. Needs Driver mode.",
+            Self::InboundScan => {
+                driver_text!("Notify me when one address tries many different ports on this PC in a few seconds (a port scan), or when connection attempts arrive in a flood.", " Needs Driver mode.")
+            }
             Self::Beaconing => {
                 "Notify me when a program contacts the same address at near-perfectly regular intervals for a long time, the pattern of malware checking in with its controller. Many legitimate apps (updaters, mail, sync) do this too, so add the programs you trust to the ignore list below."
             }
             Self::DnsTunnel => "Notify me when many long, random-looking DNS names are looked up under one domain, the way data is smuggled out through DNS. Needs the DNS log (Settings > Logs).",
-            Self::RogueDhcp => "Notify me when more than one device answers DHCP requests on the network, which can hand your PC a wrong gateway or DNS server. Needs Driver mode.",
+            Self::RogueDhcp => driver_text!("Notify me when more than one device answers DHCP requests on the network, which can hand your PC a wrong gateway or DNS server.", " Needs Driver mode."),
             Self::TlsMismatch => {
-                "Notify me when a program that identifies itself as a web browser makes TLS connections with the fingerprint of some other program, which can mean it is impersonating a browser. Needs Driver mode."
+                driver_text!(
+                    "Notify me when a program that identifies itself as a web browser makes TLS connections with the fingerprint of some other program, which can mean it is impersonating a browser.",
+                    " Needs Driver mode."
+                )
             }
         }
     }

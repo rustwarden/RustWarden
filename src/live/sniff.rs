@@ -202,6 +202,10 @@ pub fn kill_udp(local: std::net::SocketAddr, remote: std::net::SocketAddr) -> Re
 
 /// Keeps the listener in step with the settings (Driver mode, "Learn host names") and the driver's state.
 pub fn run(shared: Arc<super::store::Shared>, sniffer: Arc<Sniffer>) {
+    // Linux has no driver to listen with: the daemon sees the packets and this judges what it reports.
+    #[cfg(not(windows))]
+    follow_daemon(&shared);
+    #[cfg(windows)]
     loop {
         refresh(&shared, &sniffer);
         if !shared.sleep(30.0) {
@@ -209,6 +213,28 @@ pub fn run(shared: Arc<super::store::Shared>, sniffer: Arc<Sniffer>) {
         }
     }
     sniffer.stop();
+}
+
+/// Raises the network watch alerts from what the daemon reports, until RustWarden stops.
+#[cfg(not(windows))]
+fn follow_daemon(shared: &super::store::Shared) {
+    use crate::sys::names::Watched;
+    let (mut dhcp, mut prints) = (crate::netwatch::DhcpWatch::default(), crate::netwatch::Prints::default());
+    while shared.sleep(1.0) {
+        for seen in crate::sys::etw::take_watched() {
+            let switches = shared.settings().alerts;
+            match seen {
+                Watched::Scan(found) => report(shared, &found),
+                Watched::Dhcp { interface, offer } if switches.rogue_dhcp => dhcp_reply(shared, &mut dhcp, interface, offer),
+                Watched::Hello { path, ja4, ja3 } if switches.tls_mismatch => {
+                    if let Some(m) = prints.note(super::apps::file_name(&path), &ja4) {
+                        report_print(shared, &m, &ja3);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 pub fn refresh(shared: &Arc<super::store::Shared>, sniffer: &Sniffer) {

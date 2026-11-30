@@ -14,7 +14,7 @@ const QUIET_MS: u64 = 600_000;
 /// Sources tracked at once; beyond this the oldest are forgotten.
 const MAX_SOURCES: usize = 5_000;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Finding {
     PortScan { src: IpAddr, ports: usize },
     SynFlood { per_second: usize, busiest: IpAddr },

@@ -1368,8 +1368,8 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Ou
                     egui::ScrollArea::vertical().min_scrolled_height(410.0).max_height(410.0).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (i, kind) in AlertKind::ALL.iter().enumerate() {
-                            // Needs the driver, so it only appears in Driver mode with the driver installed.
-                            if matches!(*kind, AlertKind::InboundScan | AlertKind::RogueDhcp | AlertKind::TlsMismatch) && !crate::driver::in_use(s) {
+                            // Windows needs the driver for these, so they only appear in Driver mode with the driver installed.
+                            if matches!(*kind, AlertKind::InboundScan | AlertKind::RogueDhcp | AlertKind::TlsMismatch) && !crate::driver::watches_network(s) {
                                 continue;
                             }
                             let (name, on) = (kind.title(), kind.enabled(&s.alerts));
@@ -1437,9 +1437,10 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Ou
                             ui.add(egui::TextEdit::singleline(&mut s.dns_leak_ignore).desired_width(ui.available_width()));
                         }
                         if kind == AlertKind::RogueDhcp {
-                            ui.checkbox(&mut s.dhcp_virtual_alert, "Also watch virtual adapters (VMware, Hyper-V, VirtualBox, VPN tunnels)");
+                            let virtual_label = if cfg!(windows) { "Also watch virtual adapters (VMware, Hyper-V, VirtualBox, VPN tunnels)" } else { "Also watch virtual adapters (virtual machines, containers, VPN tunnels)" };
+                            ui.checkbox(&mut s.dhcp_virtual_alert, virtual_label);
                             ui.label(egui::RichText::new("Trusted DHCP servers (addresses, or adapter name=address, comma separated):").color(theme::text_dim()));
-                            ui.add(egui::TextEdit::singleline(&mut s.dhcp_trusted).desired_width(ui.available_width()).hint_text("192.168.2.1, Ethernet=192.168.2.1"));
+                            ui.add(egui::TextEdit::singleline(&mut s.dhcp_trusted).desired_width(ui.available_width()).hint_text(if cfg!(windows) { "192.168.2.1, Ethernet=192.168.2.1" } else { "192.168.2.1, enp3s0=192.168.2.1" }));
                         }
                         if kind == AlertKind::Beaconing {
                             ui.label(

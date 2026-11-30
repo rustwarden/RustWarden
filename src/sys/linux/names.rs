@@ -1,6 +1,9 @@
 //! Host names for the daemon: DNS answers and the server name a TLS connection asks for, which Windows gets from its
 //! DNS events and its driver. nftables copies just those packets to a log group (NFLOG), read here over netlink.
 //! Nothing is held back or changed.
+//!
+//! A second group carries what the network watch alerts need, which Windows reads in its driver: incoming connection
+//! attempts (port scans and floods) and DHCP replies.
 
 use super::etw::NetEvent;
 use super::nfqueue::{attrs, message};
@@ -11,6 +14,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 /// The log group RustWarden's nftables rules use.
 pub const GROUP: u16 = 4243;
+/// The log group for connection attempts and DHCP replies. (4244 is packet capture's.)
+pub const WATCH_GROUP: u16 = 4245;
 
 const NETLINK_NETFILTER: i32 = 12;
 const PACKET: u16 = 4 << 8;
@@ -18,6 +23,7 @@ const CONFIG: u16 = (4 << 8) | 1;
 const NFULA_CFG_CMD: u16 = 1;
 const NFULA_CFG_MODE: u16 = 2;
 const NFULA_PAYLOAD: u16 = 9;
+const NFULA_IFINDEX_INDEV: u16 = 4;
 const NLM_F_REQUEST: u16 = 1;
 const NLM_F_ACK: u16 = 4;
 const NLMSG_ERROR: u16 = 2;
@@ -33,11 +39,61 @@ pub fn nft_script(table: &str) -> String {
     chain("names_in", "input", "udp sport 53") + &chain("names_out", "output", "oifname != \"lo\" tcp dport 443 ct original packets 2-6")
 }
 
+/// The chains that copy out incoming connection attempts (before the firewall drops any) and DHCP replies (before
+/// routing, as one can be addressed to an address this machine doesn't have yet). The limit keeps a flood from costing
+/// much; it is well above what the flood alert needs.
+pub fn watch_script(table: &str) -> String {
+    let chain = |name: &str, hook: &str, rule: &str| {
+        format!(
+            "table {table} {{\n  chain {name} {{\n    type filter hook {hook} priority -150; policy accept;\n  }}\n}}\nflush chain {table} {name}\nadd rule {table} {name} {rule} log group {WATCH_GROUP}\n"
+        )
+    };
+    chain("watch_syn", "input", "iifname != \"lo\" tcp flags & (syn | ack) == syn limit rate 1000/second burst 1000 packets") + &chain("watch_dhcp", "prerouting", "udp sport 67 udp dport 68")
+}
+
+/// Something one of the network watch alerts has to judge.
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Watched {
+    /// A port scan or a flood of connection attempts.
+    Scan(crate::scandetect::Finding),
+    /// A DHCP server answered on the interface with this index.
+    Dhcp { interface: u32, offer: crate::netwatch::Offer },
+    /// A program began a TLS connection with these fingerprints.
+    Hello { path: String, ja4: String, ja3: String },
+}
+
+/// Judges the watch group's packets.
+#[derive(Default)]
+pub struct Watcher {
+    scans: crate::scandetect::Detector,
+}
+
+impl Watcher {
+    /// What one raw IP packet that arrived on `interface` at `now_ms` shows, if anything.
+    pub fn read(&mut self, now_ms: u64, packet: &[u8], interface: u32) -> Option<Watched> {
+        let p = netpkt::parse(packet)?;
+        // SYN without ACK: someone is trying to connect.
+        if p.proto == TCP && p.tcp_flags & 0x12 == 0x02 {
+            return self.scans.syn(now_ms, p.src, p.dport).map(Watched::Scan);
+        }
+        if p.proto != UDP || p.sport != 67 || p.dport != 68 {
+            return None;
+        }
+        // Only an offer or an acknowledgement says "I am a DHCP server"; the server's own id beats the packet's sender.
+        let reply = crate::netwatch::dhcp_reply(packet.get(p.payload..)?).filter(|r| matches!(r.msg_type, 2 | 5))?;
+        let std::net::IpAddr::V4(sender) = p.src else { return None };
+        let offer = crate::netwatch::Offer { server: reply.server.unwrap_or(sender), gateway: reply.gateway, dns: reply.dns };
+        Some(Watched::Dhcp { interface, offer })
+    }
+}
+
 /// A DNS lookup's answer, or a server name, read out of packets.
 #[derive(Default)]
 pub struct Reader {
-    /// The first part of a ClientHello too long for one packet, by connection.
-    partial: HashMap<(SocketAddr, SocketAddr), Vec<u8>>,
+    /// The first part of a ClientHello too long for one packet, by connection, and whether its name was already read.
+    partial: HashMap<(SocketAddr, SocketAddr), (Vec<u8>, bool)>,
+    /// The fingerprints of the ClientHello the last packet completed, for the caller to take.
+    pub hello: Option<Watched>,
 }
 
 /// Which program has a connection (protocol, this machine's end, the other end): its process id and path.
@@ -69,27 +125,31 @@ impl Reader {
             return None;
         }
         let (local, remote) = (SocketAddr::new(p.src, p.sport), SocketAddr::new(p.dst, p.dport));
-        let hello = match self.partial.remove(&(local, remote)) {
-            Some(mut first) => {
+        let (hello, named) = match self.partial.remove(&(local, remote)) {
+            Some((mut first, named)) => {
                 first.extend_from_slice(payload);
-                first
+                (first, named)
             }
-            None if payload.first() == Some(&0x16) => payload.to_vec(),
+            None if payload.first() == Some(&0x16) => (payload.to_vec(), false),
             None => return None,
         };
-        let Some(name) = crate::netparse::sni(&hello) else {
-            // Kept for the next packet while the record is incomplete.
-            let whole = hello.get(3..5).map(|l| 5 + usize::from(u16::from_be_bytes([l[0], l[1]])));
-            if whole.is_some_and(|w| hello.len() < w && w <= 20_000) {
-                if self.partial.len() >= 256 {
-                    self.partial.clear();
-                }
-                self.partial.insert((local, remote), hello);
+        let name = if named { None } else { crate::netparse::sni(&hello) };
+        let whole = hello.get(3..5).map(|l| 5 + usize::from(u16::from_be_bytes([l[0], l[1]])));
+        // The fingerprints need the whole record, the name often only its start.
+        let print = crate::tlsprint::parse(&hello);
+        let more = print.is_none() && whole.is_some_and(|w| hello.len() < w && w <= 20_000);
+        let found = (name.is_some() || print.is_some()).then(|| owner(TCP, local, remote));
+        if more {
+            if self.partial.len() >= 256 {
+                self.partial.clear();
             }
-            return None;
-        };
-        let (pid, path) = owner(TCP, local, remote);
-        Some((NetEvent::Sni { pid, name, ip: p.dst }, path))
+            self.partial.insert((local, remote), (hello, named || name.is_some()));
+        }
+        let (pid, path) = found?;
+        if let (Some(h), Some(path)) = (print, &path) {
+            self.hello = Some(Watched::Hello { path: path.clone(), ja4: crate::tlsprint::ja4(&h), ja3: crate::tlsprint::ja3(&h) });
+        }
+        Some((NetEvent::Sni { pid, name: name?, ip: p.dst }, path))
     }
 }
 
@@ -137,16 +197,25 @@ impl Log {
 
     /// Hands each logged packet to `take` until the socket fails.
     pub fn run(self, mut take: impl FnMut(&[u8])) -> Result<(), String> {
-        self.run_while(|packet| {
-            if let Some(packet) = packet {
-                take(packet);
+        self.run_from(|packet, _| take(packet))
+    }
+
+    /// [`Log::run`], also giving the index of the interface each packet arrived on (0 for one being sent).
+    pub fn run_from(self, mut take: impl FnMut(&[u8], u32)) -> Result<(), String> {
+        self.receive_while(|packet| {
+            if let Some((packet, interface)) = packet {
+                take(packet, interface);
             }
             true
         })
     }
 
     /// Hands each logged packet to `step`, and `None` at least once a second, until it says to stop or the socket fails.
-    pub fn run_while(mut self, mut step: impl FnMut(Option<&[u8]>) -> bool) -> Result<(), String> {
+    pub fn run_while(self, mut step: impl FnMut(Option<&[u8]>) -> bool) -> Result<(), String> {
+        self.receive_while(|packet| step(packet.map(|p| p.0)))
+    }
+
+    fn receive_while(mut self, mut step: impl FnMut(Option<(&[u8], u32)>) -> bool) -> Result<(), String> {
         let second = libc::timeval { tv_sec: 1, tv_usec: 0 };
         // SAFETY: the option value is a timeval, passed with its size.
         unsafe { libc::setsockopt(self.fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVTIMEO, (&raw const second).cast(), size_of::<libc::timeval>() as u32) };
@@ -170,15 +239,23 @@ impl Log {
     }
 }
 
-/// The packets in one received buffer.
-fn packets(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
+/// The packets in one received buffer, each with the interface it arrived on.
+fn packets(buf: &[u8]) -> impl Iterator<Item = (&[u8], u32)> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let len = u32::from_ne_bytes(buf.get(at..at + 4)?.try_into().ok()?) as usize;
         let message = buf.get(at..at + len).filter(|m| m.len() >= 20)?;
         at += (len + 3) & !3;
         let logged = u16::from_ne_bytes([message[4], message[5]]) == PACKET;
-        Some(logged.then(|| attrs(&message[20..]).find(|a| a.0 == NFULA_PAYLOAD).map(|a| a.1)).flatten())
+        Some(
+            logged
+                .then(|| {
+                    let payload = attrs(&message[20..]).find(|a| a.0 == NFULA_PAYLOAD)?.1;
+                    let interface = attrs(&message[20..]).find(|a| a.0 == NFULA_IFINDEX_INDEV).and_then(|a| a.1.try_into().ok()).map_or(0, u32::from_be_bytes);
+                    Some((payload, interface))
+                })
+                .flatten(),
+        )
     })
     .flatten()
 }
@@ -220,6 +297,8 @@ mod tests {
         ext.push(0);
         ext.extend(n.to_be_bytes());
         ext.extend(name.as_bytes());
+        // An empty padding extension after it.
+        ext.extend([0, 21, 0, 0]);
         let mut body = vec![3, 3];
         body.extend([0u8; 32]);
         body.extend([0, 0, 2, 0x13, 0x01, 1, 0]);
@@ -264,11 +343,46 @@ mod tests {
 
     #[test]
     fn packets_are_taken_from_log_messages_and_the_rules_only_copy() {
-        let m = message(PACKET, 0, GROUP, &[(NFULA_PAYLOAD, b"abc")]);
+        let m = message(PACKET, 0, GROUP, &[(NFULA_IFINDEX_INDEV, &3u32.to_be_bytes()), (NFULA_PAYLOAD, b"abc")]);
         let buf = [m.clone(), message(NLMSG_ERROR, 0, GROUP, &[]), m].concat();
-        assert_eq!(packets(&buf).collect::<Vec<_>>(), [b"abc", b"abc"]);
+        assert_eq!(packets(&buf).collect::<Vec<_>>(), [(&b"abc"[..], 3); 2]);
         let script = nft_script("inet t");
         assert!(script.contains("udp sport 53 log group 4243") && script.contains("ct original packets 2-6 log group 4243"));
         assert!(!script.contains("drop") && !script.contains("queue"));
+    }
+
+    #[test]
+    fn attempts_on_many_ports_and_dhcp_offers_are_noticed() {
+        let mut w = Watcher::default();
+        let syn = |port| {
+            let mut p = ip(TCP, [10, 0, 0, 9], [10, 0, 0, 2], 40000, port, b"");
+            p[33] = 0x02;
+            p
+        };
+        let found: Vec<_> = (1..=20).filter_map(|port| w.read(u64::from(port), &syn(port), 2)).collect();
+        assert!(matches!(found[..], [Watched::Scan(crate::scandetect::Finding::PortScan { ports: 12, .. })]), "{found:?}");
+        let mut offer = vec![0u8; 240];
+        offer[0] = 2;
+        offer[236..240].copy_from_slice(&[99, 130, 83, 99]);
+        offer.extend([53, 1, 2, 255]);
+        let seen = w.read(0, &ip(UDP, [10, 0, 0, 7], [255, 255, 255, 255], 67, 68, &offer), 2).unwrap();
+        assert!(matches!(seen, Watched::Dhcp { interface: 2, offer } if offer.server.octets() == [10, 0, 0, 7]));
+        let line = serde_json::to_string(&seen).unwrap();
+        assert_eq!(serde_json::from_str::<Watched>(&line).unwrap(), seen);
+        let script = watch_script("inet t");
+        assert!(script.contains("hook prerouting") && script.contains("log group 4245") && !script.contains("drop"));
+    }
+
+    #[test]
+    fn a_whole_client_hello_gives_its_fingerprints_once() {
+        let hello = client_hello("www.example.com");
+        let mut r = Reader::default();
+        let mut owner = |_, _, _| (9, Some("/usr/bin/curl".to_owned()));
+        let send = |data: &[u8]| ip(TCP, [10, 0, 0, 2], [1, 2, 3, 4], 50000, 443, data);
+        // The name is in the part that arrives first; the fingerprints wait for the rest.
+        assert!(r.read(&send(&hello[..hello.len() - 1]), &mut owner).is_some() && r.hello.is_none());
+        assert!(r.read(&send(&hello[hello.len() - 1..]), &mut owner).is_none());
+        assert!(matches!(r.hello.take(), Some(Watched::Hello { ref path, ref ja4, .. }) if path == "/usr/bin/curl" && ja4.starts_with('t')));
+        assert!(r.partial.is_empty());
     }
 }

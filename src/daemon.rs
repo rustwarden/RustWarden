@@ -331,7 +331,11 @@ fn watch_names(log: Log, hub: &Hub) -> Result<(), String> {
             let pid = Some(conntrack::Owners::default().pid(proto, local, remote)).filter(|p| *p != 0).unwrap_or_else(|| conntrack::Owners::read().pid(proto, local, remote));
             (pid, (pid != 0).then(|| conntrack::path_of(pid)).flatten())
         };
-        let Some((event, path)) = reader.read(packet, &mut owner) else { return };
+        let read = reader.read(packet, &mut owner);
+        if let Some(Ok(data)) = reader.hello.take().map(serde_json::to_value) {
+            hub.publish("watch", data);
+        }
+        let Some((event, path)) = read else { return };
         if let (NetEvent::Dns { pid, .. } | NetEvent::Sni { pid, .. }, Some(path)) = (&event, path)
             && *pid != 0
         {
@@ -359,6 +363,30 @@ fn start_names(hub: Arc<Hub>) {
     }
 }
 
+/// Publishes port scans, floods and DHCP replies for the window's network watch alerts.
+fn start_watch(hub: Arc<Hub>) {
+    let ready = Log::bind(names::WATCH_GROUP).and_then(|log| conntrack::nft(&names::watch_script(conntrack::TABLE)).map(|()| log));
+    let log = match ready {
+        Ok(log) => log,
+        Err(e) => return eprintln!("no network watch: {e}"),
+    };
+    let _ = std::thread::Builder::new().name("watch".into()).spawn(move || {
+        let (mut watcher, began) = (names::Watcher::default(), Instant::now());
+        let ended = log.run_from(|packet, interface| {
+            // With no window to tell, a scan stays unreported rather than being counted as already told.
+            if hub.subscribers() == 0 {
+                return;
+            }
+            if let Some(Ok(data)) = watcher.read(began.elapsed().as_millis() as u64, packet, interface).map(serde_json::to_value) {
+                hub.publish("watch", data);
+            }
+        });
+        if let Err(e) = ended {
+            eprintln!("network watch {e}");
+        }
+    });
+}
+
 /// Publishes every program's traffic: from connection tracking (TCP and UDP), or from the TCP sockets' own counters
 /// if the kernel won't give that.
 fn account(hub: &Arc<Hub>) {
@@ -384,6 +412,7 @@ fn account(hub: &Arc<Hub>) {
     if let Err(e) = crate::sys::conntrack::enable().and_then(|()| {
         eprintln!("counting traffic from connection tracking");
         start_names(hub.clone());
+        start_watch(hub.clone());
         crate::sys::conntrack::run_accounting(&stop, &mut publish)
     }) {
         crate::sys::conntrack::disable();

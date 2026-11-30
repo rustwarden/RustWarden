@@ -44,6 +44,25 @@ pub fn cached_path(pid: u32) -> Option<String> {
 /// The programs the daemon has named: this user can't read them for other users' processes.
 static PATHS: std::sync::LazyLock<Mutex<HashMap<u32, String>>> = std::sync::LazyLock::new(Default::default);
 
+/// What the daemon saw for the network watch alerts, until [`take_watched`] collects it.
+static WATCHED: Mutex<Vec<super::names::Watched>> = Mutex::new(Vec::new());
+
+/// Takes in a `watch` event's data.
+fn note_watched(data: serde_json::Value) {
+    if let Ok(seen) = serde_json::from_value(data) {
+        let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+        // Nothing collecting them (Demo mode): old ones aren't worth keeping.
+        if watched.len() >= 1024 {
+            watched.clear();
+        }
+        watched.push(seen);
+    }
+}
+
+pub fn take_watched() -> Vec<super::names::Watched> {
+    std::mem::take(&mut *WATCHED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Takes in a `proc` event's data.
 fn note_program(data: &serde_json::Value) {
     if let (Some(pid), Some(path)) = (data["pid"].as_u64().and_then(|p| u32::try_from(p).ok()), data["path"].as_str()) {
@@ -360,6 +379,11 @@ fn follow_daemon(stop: &std::sync::atomic::AtomicBool, tx: &SyncSender<NetEvent>
                     && p.event == "proc"
                 {
                     note_program(&p.data);
+                }
+                if let Ok(p) = &pushed
+                    && p.event == "watch"
+                {
+                    note_watched(p.data.clone());
                 }
                 if let Ok(p) = pushed
                     && p.event == "net"

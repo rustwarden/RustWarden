@@ -52,7 +52,7 @@ const SERVER_WINDOW: i64 = 900;
 const REPORT_EVERY: i64 = 3600;
 
 /// What one DHCP server told a client.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Offer {
     pub server: Ipv4Addr,
     pub gateway: Option<Ipv4Addr>,
@@ -115,29 +115,21 @@ impl DhcpWatch {
 
 // ---- TLS fingerprints ----
 
-/// Programs people call a web browser.
-const BROWSERS: &[&str] = &["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "iexplore.exe", "browser.exe", "arc.exe"];
+/// Programs people call a web browser, without any `.exe`.
+const BROWSERS: &[&str] = &["chrome", "chromium", "chromium-browser", "msedge", "firefox", "firefox-bin", "firefox-esr", "brave", "opera", "vivaldi", "vivaldi-bin", "iexplore", "browser", "arc"];
 /// Command-line tools and runtimes whose TLS hello is not a browser's. (Electron apps share Chrome's, so they are not here.)
-const TOOLS: &[&str] = &[
-    "curl.exe",
-    "wget.exe",
-    "python.exe",
-    "pythonw.exe",
-    "py.exe",
-    "powershell.exe",
-    "pwsh.exe",
-    "node.exe",
-    "java.exe",
-    "javaw.exe",
-    "ruby.exe",
-    "perl.exe",
-    "certutil.exe",
-    "bitsadmin.exe",
-    "git-remote-https.exe",
-];
+const TOOLS: &[&str] =
+    &["curl", "wget", "python", "pythonw", "py", "powershell", "pwsh", "node", "nodejs", "java", "javaw", "ruby", "perl", "certutil", "bitsadmin", "git-remote-http", "git-remote-https"];
+
+/// A program's name as the lists spell it: lower case, no `.exe`, and on Linux no version (`python3.14` is `python`).
+fn stem(program: &str) -> String {
+    let lower = program.to_ascii_lowercase();
+    let name = lower.strip_suffix(".exe").unwrap_or(&lower);
+    if cfg!(windows) { name.to_owned() } else { name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').to_owned() }
+}
 
 pub fn is_browser(program: &str) -> bool {
-    BROWSERS.contains(&program.to_ascii_lowercase().as_str())
+    BROWSERS.contains(&stem(program).as_str())
 }
 
 /// A browser-named program whose fingerprint a command-line tool also uses.
@@ -165,7 +157,7 @@ impl Prints {
         if self.tools.len() + self.browsers.len() > MAX_PRINTS {
             *self = Self::default();
         }
-        if TOOLS.contains(&program.as_str()) {
+        if TOOLS.contains(&stem(&program).as_str()) {
             self.tools.entry(print.to_owned()).or_default().insert(program.clone());
             // A browser that was seen first with this print is judged now that the tool has shown up.
             let browser = self.browsers.get(print)?.iter().find(|b| !self.reported.contains(&((*b).clone(), program.clone())))?.clone();
