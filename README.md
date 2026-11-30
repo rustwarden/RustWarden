@@ -6,10 +6,11 @@
 
 **See every connection. Block what you don't trust.**
 
-A fast, native Windows network monitor and firewall front-end, written in Rust.
+A fast, native network monitor and firewall front-end for Windows and Linux, written in Rust.
 
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)
+![Linux](https://img.shields.io/badge/platform-Ubuntu%2026.04-E95420?logo=ubuntu&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-egui-blueviolet)
 
 📖 **Documentation: [rustwarden.github.io/RustWarden](https://rustwarden.github.io/RustWarden/)**, a full user guide to every feature.
@@ -20,7 +21,7 @@ A fast, native Windows network monitor and firewall front-end, written in Rust.
 
 <sub>Screenshots are from Demo mode (sample data), so nothing here is from a real PC.</sub>
 
-**RustWarden** is a native Windows network monitor and firewall front-end in a single small exe, written in Rust. It shows which programs talk to the internet, where the traffic goes and how much of it there is, and lets you allow, block or ask about each one with the Windows Firewall. It needs no driver, sits happily in the system tray, and has a Demo mode so you can try everything without touching your system.
+**RustWarden** is a native network monitor and firewall front-end, written in Rust: a single small exe on Windows and a `.deb` on Ubuntu. It shows which programs talk to the internet, where the traffic goes and how much of it there is, and lets you allow, block or ask about each one with the system firewall (Windows Firewall, or nftables on Linux). It needs no driver, sits happily in the system tray, and has a Demo mode so you can try everything without touching your system.
 
 > **How it was made:** AI was used heavily during development. We are experienced developers, and although the result isn't perfect, we have reviewed it and understand what it does. We built it to meet our own requirements and use it daily, and we hope others can benefit from it and contribute. Feel free to try the firewall features in Demo mode first, and keep the [rescue button](#rescue-remove-every-rustwarden-firewall-rule) in mind.
 
@@ -34,7 +35,7 @@ A fast, native Windows network monitor and firewall front-end, written in Rust.
 See **[FEATURES.md](FEATURES.md)** for the full list, and the **[user guide](https://rustwarden.github.io/RustWarden/)** for how each feature works.
 
 ### Built to be safe
-- **Local first.** Anything that talks to the internet is off until you turn it on, and secrets are stored encrypted with Windows DPAPI.
+- **Local first.** Anything that talks to the internet is off until you turn it on, and secrets are stored encrypted (Windows DPAPI, or a per-user key on Linux).
 - **Reversible.** Every firewall rule and QoS policy RustWarden creates is tagged as its own, and one button (or `rustwarden --remove-all-rules`) removes them all.
 
 [Download](#download) | [Build from source](#build-from-source) | [User guide](https://rustwarden.github.io/RustWarden/) | [All features](FEATURES.md) | [Rescue: remove all rules](#rescue-remove-every-rustwarden-firewall-rule)
@@ -56,7 +57,9 @@ Rules RustWarden doesn't own (Windows', other firewalls') are never touched. Rul
 
 Grab `RustWarden.exe` from the [latest release](https://github.com/rustwarden/RustWarden/releases/latest). A new release is published every night when there are changes, and a `RustWarden.exe.sha256` checksum sits beside it.
 
-It is a single self-contained file: nothing to install, no Rust toolchain and no Visual C++ redistributable. Windows 10/11 is all it needs.
+On Windows it is a single self-contained file: nothing to install, no Rust toolchain and no Visual C++ redistributable. Windows 10/11 is all it needs.
+
+On **Ubuntu 26.04** (GNOME, Wayland), download `RustWarden.deb` and run `sudo apt install ./RustWarden.deb`. See [RustWarden on Linux](https://rustwarden.github.io/RustWarden/getting-started/install-linux/), including what is not available there.
 
 ## Build from source
 

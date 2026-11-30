@@ -52,7 +52,11 @@ this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_
 3. Smaller gaps: refused connections time out rather than fail at once; limits drop rather than delay; Connections lists TCP only;
    popups show in the dock while open; no Linux update notice; the first run after the change monitors arrived raises one alert per
    startup entry; snap programs recorded before stable paths appear twice (development databases only).
-4. Packaging is written (above); left: the live install test, docs for FEATURES.md and changes.md, versioning.
+4. Packaging is written (above) and the docs drafted (`changes.md`, FEATURES.md, README, the install page,
+   `.github/notes/v2.0.0.md`). Left: the live install test (`~/rustwarden-dev-tools/install_test.sh`, needs sudo; `--back`
+   returns to the dev daemon), Live Connections UDP rows, versioning. **Nothing goes to `main` or is released before the
+   user approves a summary**; 2.0.0 is reserved for that build, so confirm the number then. The VPN features are still untried
+   with a real VPN.
 
 ### The VM's development setup
 - Daemon: system service `rustwarden-dev` (installed by `~/rustwarden-dev-daemon.sh`; runs `target/debug/rustwarden --daemon`).

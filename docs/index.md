@@ -2,7 +2,7 @@
 
 **See every connection. Block what you don't trust.**
 
-RustWarden is a network monitor and firewall front-end for Windows 10 and 11. It shows which programs use the network, where their traffic goes and how much they send. You can allow, block or be asked about each program, and the rules go into the Windows Firewall you already have. It comes as one small `.exe`, needs no driver, and can sit in the system tray.
+RustWarden is a network monitor and firewall front-end for Windows 10 and 11, and for [Ubuntu 26.04](getting-started/install-linux.md). It shows which programs use the network, where their traffic goes and how much they send. You can allow, block or be asked about each program, and the rules go into the Windows Firewall you already have. It comes as one small `.exe`, needs no driver, and can sit in the system tray.
 
 ![RustWarden main window](screenshots/traffic.png)
 

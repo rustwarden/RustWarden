@@ -2,6 +2,14 @@
 
 The full feature list. For an overview, see the [README](README.md).
 
+<a id="linux"></a>
+
+### 🐧 Linux
+
+- Runs on Ubuntu 26.04 with GNOME on Wayland, installed from one `.deb` with a system service, AppArmor profiles and a GNOME extension for popups.
+- The features below work on both systems unless they name Windows, a driver or Driver mode. On Linux, download limits, host names, block by domain, forced DNS, QUIC fallback, packet capture and the port scan, second DHCP server and TLS fingerprint alerts need no driver.
+- What is hidden or different on Linux is listed in [RustWarden on Linux](https://rustwarden.github.io/RustWarden/getting-started/install-linux/#what-is-different-from-windows).
+
 <a id="traffic"></a>
 
 ### 🌍 Traffic monitor and world map
