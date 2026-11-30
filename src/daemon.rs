@@ -163,12 +163,60 @@ pub fn handle(method: &str, _params: &Value) -> Result<Value, String> {
     }
 }
 
+/// Publishes every program's traffic: from connection tracking (TCP and UDP), or from the TCP sockets' own counters
+/// if the kernel won't give that.
+fn account(hub: &Hub) {
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut publish = |ev: crate::sys::etw::NetEvent| {
+        if hub.subscribers() > 0
+            && let Ok(data) = serde_json::to_value(&ev)
+        {
+            hub.publish("net", data);
+        }
+    };
+    if let Err(e) = crate::sys::conntrack::enable().and_then(|()| {
+        eprintln!("counting traffic from connection tracking");
+        crate::sys::conntrack::run_accounting(&stop, &mut publish)
+    }) {
+        crate::sys::conntrack::restore();
+        eprintln!("counting TCP sockets only: {e}");
+        crate::sys::etw::run_accounting(&stop, publish);
+    }
+}
+
+/// Leaves the stop signals to a thread that runs `cleanup` and exits, so nothing the daemon changed is left behind.
+/// Call before starting other threads: they inherit the blocked signals.
+fn on_stop(cleanup: fn()) {
+    // SAFETY: the set is initialised by sigemptyset before use, and outlives each call that reads it.
+    let set = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&mut set, signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    };
+    let _ = std::thread::Builder::new().name("stop".into()).spawn(move || {
+        let mut got = 0;
+        // SAFETY: `set` and `got` are valid for the call.
+        unsafe { libc::sigwait(&set, &mut got) };
+        cleanup();
+        std::process::exit(0);
+    });
+}
+
 /// `rustwarden --daemon`: returns the process exit code.
 pub fn run() -> i32 {
     if !crate::sys::is_elevated() {
         eprintln!("rustwarden --daemon must run as root (it is started by systemd)");
         return 1;
     }
+    // Before any thread starts, so that they all leave the stop signals to this one.
+    on_stop(|| {
+        crate::sys::conntrack::restore();
+        let _ = std::fs::remove_file(SOCKET);
+    });
     let _ = std::fs::create_dir_all(SOCKET_DIR);
     let _ = std::fs::remove_file(SOCKET);
     let listener = match UnixListener::bind(SOCKET) {
@@ -183,13 +231,7 @@ pub fn run() -> i32 {
     let hub = Arc::new(Hub::default());
     let accounting = hub.clone();
     let _ = std::thread::Builder::new().name("accounting".into()).spawn(move || {
-        crate::sys::etw::run_accounting(&std::sync::atomic::AtomicBool::new(false), |ev| {
-            if accounting.subscribers() > 0
-                && let Ok(data) = serde_json::to_value(&ev)
-            {
-                accounting.publish("net", data);
-            }
-        });
+        account(&accounting);
     });
     eprintln!("rustwarden daemon {} listening on {SOCKET}", env!("CARGO_PKG_VERSION"));
     serve(listener, hub, Arc::new(handle), is_admin);

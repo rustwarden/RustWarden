@@ -41,6 +41,10 @@ pub mod conns;
 #[cfg(not(windows))]
 #[path = "linux/conns.rs"]
 pub mod conns;
+/// Linux only: the daemon's traffic accounting.
+#[cfg(not(windows))]
+#[path = "linux/conntrack.rs"]
+pub mod conntrack;
 #[cfg(windows)]
 pub mod curl;
 #[cfg(not(windows))]
