@@ -103,6 +103,15 @@ Commits on the branch (newest last): platform seam; secrets+hash+tests; adapters
 without checking with the user, and pull before pushing. Finding 2 is wrong for Ubuntu 26.04: the kernel is built without
 `CONFIG_NF_CONNTRACK_PROCFS`, so there is no `/proc/net/nf_conntrack`; step 1 dumps the table over netlink instead.
 
+**Progress (user's direction: "feature parity as much as we can")**
+- Step 1 done and checked live (`sys/linux/conntrack.rs`).
+- Step 2 first version done (`fwengine.rs` rules and decisions, `nfqueue.rs` hook, `firewall.rs` and `wfp.rs` window side; `Shared::can_filter`).
+  Checked live: a block on one program and address stops it and reports it, other traffic passes. Gaps: only new connections are judged
+  (open ones carry on), no ct mark fast path, refused connections time out, fail-open when the daemon stops, service rules match nothing.
+  Not tried live: default block (Prompt, Block All), incoming rules, the window's controls.
+- Also done: change monitors, theme and accent, ping, start at login and single instance (step 5 except the systemd unit), file dialogs.
+- Next: steps 3, 4, 6 to 11.
+
 1. **Conntrack accounting in the daemon** (replaces sock_diag byte counts in the daemon path; keep sock_diag as the unprivileged fallback).
    Poll `/proc/net/nf_conntrack` every ~1 s, per-flow delta keyed by (proto, original tuple). Local end = an address of this machine (netinfo adapters);
    locally originated: up = original-direction bytes, down = reply bytes; inbound: reversed; skip flows with neither end local (Docker/NAT forwarding).
