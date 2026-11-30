@@ -82,6 +82,9 @@ pub fn restart_elevated() -> Result<(), String> {
     runas_self(true)
 }
 
+/// Why the firewall can't be changed when [`CAN_ELEVATE`] and the window isn't elevated.
+pub const FIREWALL_UNAVAILABLE: &str = "Changing firewall rules needs administrator rights. Use \"Restart as administrator\".";
+
 /// Nothing to do: [`restart_app`] has already started the new copy.
 pub fn finish_restart() {}
 

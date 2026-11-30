@@ -91,7 +91,7 @@ impl LiveBackend {
         firewall::migrate_legacy_state(elevated);
         // A Block All left behind by a crash is undone before anything else.
         // (unless the last exit left Prompt blocking on purpose, which `resume` carries on)
-        if !firewall::kept_block(settings.keep_blocking_closed, elevated)
+        if !firewall::kept_block(settings.keep_blocking_closed, shared.can_filter())
             && let Err(e) = firewall::recover_block_all()
         {
             shared.set_note("blockall", Some(StatusNote::warn(e)));
@@ -264,21 +264,17 @@ impl Backend for LiveBackend {
         let st = self.shared.state();
         let readable = st.fw.readable;
         let elevated = self.shared.elevated;
-        Capabilities {
-            live: true,
-            elevated,
-            per_app_traffic: st.etw,
-            firewall_write: elevated && readable,
-            firewall_modes: [true, elevated && readable, elevated && readable],
-            scanner: true,
-            geo_db: lock(&self.geo).available(),
-        }
+        let filter = self.shared.can_filter() && readable;
+        Capabilities { live: true, elevated, per_app_traffic: st.etw, firewall_write: filter, firewall_modes: [true, filter, filter], scanner: true, geo_db: lock(&self.geo).available() }
     }
 
     fn status(&self) -> Vec<StatusNote> {
         let mut notes = self.shared.notes();
         if crate::sys::CAN_ELEVATE && !self.shared.elevated {
             notes.push(StatusNote::warn("Not running as administrator: firewall rules are read-only"));
+        }
+        if !crate::sys::CAN_ELEVATE && !self.shared.can_filter() {
+            notes.push(StatusNote::warn(crate::sys::FIREWALL_UNAVAILABLE));
         }
         notes
     }
@@ -530,7 +526,7 @@ impl Backend for LiveBackend {
             engine,
             block_all_active: st.fw.block_all_active,
             rule_count: st.fw.rules.len(),
-            read_only: (!self.shared.elevated).then(|| "run RustWarden as administrator to change firewall rules (use \"Restart as administrator\")".to_owned()),
+            read_only: (!self.shared.can_filter()).then(|| crate::sys::FIREWALL_UNAVAILABLE.to_owned()),
         }
     }
 

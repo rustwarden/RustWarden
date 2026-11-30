@@ -309,7 +309,7 @@ fn reconcile(shared: &Shared, fw: &FwController, st: &mut State, applied: &mut b
     if wanted.is_empty() && !*applied {
         return;
     }
-    if !shared.elevated {
+    if !shared.can_filter() {
         shared.set_note("guard", (!wanted.is_empty()).then(|| StatusNote::warn("The VPN kill switch and DNS-over-HTTPS block need administrator rights. Use \"Restart as administrator\".")));
         return;
     }

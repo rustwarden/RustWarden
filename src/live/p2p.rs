@@ -131,7 +131,7 @@ fn reconcile(shared: &Shared, fw: &FwController, own_exe: &str, applied: &mut bo
         shared.set_note("p2p", None);
         return;
     }
-    if !shared.elevated {
+    if !shared.can_filter() {
         shared.set_note("p2p", (!want.is_empty()).then(|| StatusNote::warn("Peer-to-peer guard needs administrator rights to block programs. Use \"Restart as administrator\".")));
         return;
     }

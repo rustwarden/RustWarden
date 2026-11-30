@@ -1071,8 +1071,8 @@ Program rules are applied like clicking their chips on the Firewall tab. Destina
                     ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of(("ask", *id)), egui::ViewportCommand::Focus);
                 }
             }
-            _ if !self.caps.elevated => {
-                self.notify("Use \"Restart as administrator\" in the strip above.");
+            _ if !self.caps.firewall_write => {
+                self.notify(if crate::sys::CAN_ELEVATE { "Use \"Restart as administrator\" in the strip above." } else { crate::sys::FIREWALL_UNAVAILABLE });
             }
             _ => {}
         }

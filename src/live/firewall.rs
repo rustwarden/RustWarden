@@ -18,6 +18,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub const GROUP: &str = "RustWarden";
+/// The group of Linux's built-in networking rules (`sys::fwengine::CORE_GROUP`).
+const CORE_GROUP: &str = "Core networking";
 pub const NAME_PREFIX: &str = "RustWarden ";
 /// Settings key holding the app keys the user removed from the Firewall tab, one per line.
 pub const REMOVED_KEY: &str = "protect_removed";
@@ -424,6 +426,19 @@ fn suspended_path() -> PathBuf {
 /// Allow rules naming a program would let it past Block All's default-deny: ours from Prompt,
 /// or ones other firewalls leave behind. Windows' own rules stay on.
 fn rules_to_suspend(rules: &[Rule], system_root: &str) -> Vec<String> {
+    if cfg!(windows) { windows_rules_to_suspend(rules, system_root) } else { linux_rules_to_suspend(rules) }
+}
+
+/// Every program's allow is set aside; the system's own networking rules stay, as Windows' do.
+fn linux_rules_to_suspend(rules: &[Rule]) -> Vec<String> {
+    rules
+        .iter()
+        .filter(|r| r.program.starts_with('/') && r.grouping != CORE_GROUP && !r.name.starts_with(BLOCK_ALL_PREFIX) && !r.name.starts_with(super::lease::GROUP))
+        .map(|r| r.name.clone())
+        .collect()
+}
+
+fn windows_rules_to_suspend(rules: &[Rule], system_root: &str) -> Vec<String> {
     // Windows' own tools that fetch and run things stay off the exception list too: a third-party allow rule for one of them is a hole.
     const TOOLS: [&str; 8] = ["curl.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "mshta.exe", "certutil.exe", "bitsadmin.exe", "wscript.exe"];
     let tool = |program: &str| TOOLS.iter().any(|t| program.to_lowercase().ends_with(&format!("\\{t}")));
@@ -661,7 +676,7 @@ impl FwController {
     }
 
     fn need_admin(&self) -> Result<(), String> {
-        if self.shared.elevated { Ok(()) } else { Err("Changing firewall rules needs administrator rights. Use \"Restart as administrator\".".into()) }
+        if self.shared.can_filter() { Ok(()) } else { Err(crate::sys::FIREWALL_UNAVAILABLE.into()) }
     }
 
     /// Re-reads Windows Firewall into the shared state. `from_us` marks the result as the new baseline.
@@ -869,7 +884,7 @@ impl FwController {
 
     /// Removes the kill switch's block (the DNS-over-HTTPS block is a standing policy and stays).
     fn drop_kill_switch(&self) {
-        if !self.shared.elevated {
+        if !self.shared.can_filter() {
             return;
         }
         for r in firewall::rules_named(super::guard::KILL_PREFIX).unwrap_or_default() {
@@ -1036,7 +1051,7 @@ impl FwController {
     /// Connect or Block All. Exiting ends both modes (nothing would answer the prompts), but the choice is remembered.
     pub fn resume(&self) {
         let Ok(db) = self.shared.open_db() else { return };
-        if self.shared.elevated {
+        if self.shared.can_filter() {
             let on = self.shared.state().fw_enabled;
             let paused = paused_extras(&db);
             let stale = self.shared.state().fw.rules.iter().any(|r| r.block && r.enabled != on && !paused.contains(&r.name));
@@ -1050,7 +1065,7 @@ impl FwController {
             _ => return,
         };
         // Left in force by the last exit: carry on rather than open the firewall for a moment.
-        if mode == FirewallMode::AskToConnect && kept_block(self.shared.settings().keep_blocking_closed, self.shared.elevated) {
+        if mode == FirewallMode::AskToConnect && kept_block(self.shared.settings().keep_blocking_closed, self.shared.can_filter()) {
             // The rules may have been deleted while we were away (crash, Windows Firewall console): rebuild them, or give up the block rather than leave no internet.
             if let Err(e) = self.heal_kept_block() {
                 let _ = self.end_block_all();
@@ -1424,7 +1439,7 @@ impl FwController {
     /// Removes block rules of apps that have been idle or uninstalled longer than the settings allow.
     pub fn cleanup(&self) {
         let settings = self.shared.settings();
-        if !settings.firewall_cleanup || !self.shared.elevated {
+        if !settings.firewall_cleanup || !self.shared.can_filter() {
             return;
         }
         let Ok(db) = self.shared.open_db() else { return };
@@ -1445,7 +1460,7 @@ impl FwController {
     /// Undoes Block All / Prompt, unless `keep` (the app is really exiting) and the setting asks for the block to stay.
     pub fn shutdown(&self, keep: bool) {
         let _g = self.lock_op();
-        if keep && kept_block(self.shared.settings().keep_blocking_closed, self.shared.elevated) {
+        if keep && kept_block(self.shared.settings().keep_blocking_closed, self.shared.can_filter()) {
             if let Err(e) = enable_audit() {
                 eprintln!("RustWarden: {e}");
             }
@@ -1657,6 +1672,26 @@ mod tests {
     }
 
     #[test]
+    fn on_linux_block_all_keeps_only_the_core_networking_and_its_own() {
+        let rule = |name: &str, program: &str, grouping: &str| Rule {
+            name: name.into(),
+            grouping: grouping.into(),
+            program: program.into(),
+            service: String::new(),
+            outbound: true,
+            block: false,
+            enabled: true,
+        };
+        let rules = [
+            rule("RustWarden allow out: web", "/usr/bin/web", GROUP),
+            rule("Core networking: DNS (UDP)", "/usr/lib/systemd/systemd-resolved", CORE_GROUP),
+            rule("Core networking: DHCP", "", CORE_GROUP),
+            rule(&format!("{BLOCK_ALL_PREFIX}: RustWarden"), "/usr/bin/rustwarden", GROUP),
+        ];
+        assert_eq!(linux_rules_to_suspend(&rules), ["RustWarden allow out: web"]);
+    }
+
+    #[test]
     fn block_all_suspends_program_allows_but_not_windows_or_its_own() {
         let rule = |name: &str, program: &str| Rule { name: name.into(), grouping: String::new(), program: program.into(), service: String::new(), outbound: true, block: false, enabled: true };
         let rules = [
@@ -1668,7 +1703,7 @@ mod tests {
             rule("Their curl", r"C:\Windows\System32\curl.exe"),
             rule(&format!("{BLOCK_ALL_PREFIX}: RustWarden"), r"C:\RustWarden.exe"),
         ];
-        assert_eq!(rules_to_suspend(&rules, r"c:\windows"), [format!("{IMPORT_PREFIX}out.app_1}}").as_str(), "RustWarden allow out: x", "Their curl"]);
+        assert_eq!(windows_rules_to_suspend(&rules, r"c:\windows"), [format!("{IMPORT_PREFIX}out.app_1}}").as_str(), "RustWarden allow out: x", "Their curl"]);
     }
 
     #[test]

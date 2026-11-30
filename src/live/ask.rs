@@ -45,7 +45,8 @@ fn lookups_on(shared: &Shared) -> bool {
 }
 
 pub fn run(shared: Arc<Shared>, fw: Arc<FwController>) {
-    if !shared.elevated {
+    // On Linux the daemon sends the events, and may start after the window does.
+    if crate::sys::CAN_ELEVATE && !shared.elevated {
         return;
     }
     let (tx, rx) = sync_channel(256);

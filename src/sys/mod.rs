@@ -80,6 +80,10 @@ pub mod firewall;
 #[cfg(not(windows))]
 #[path = "linux/firewall.rs"]
 pub mod firewall;
+/// Linux only: the daemon's rules and decisions behind `firewall`.
+#[cfg(not(windows))]
+#[path = "linux/fwengine.rs"]
+pub mod fwengine;
 pub mod helper;
 #[cfg(windows)]
 pub mod icmp;
@@ -101,6 +105,10 @@ pub mod netinfo;
 #[cfg(not(windows))]
 #[path = "linux/netinfo.rs"]
 pub mod netinfo;
+/// Linux only: the daemon's hook on new connections.
+#[cfg(not(windows))]
+#[path = "linux/nfqueue.rs"]
+pub mod nfqueue;
 #[cfg(windows)]
 pub mod notify;
 #[cfg(not(windows))]

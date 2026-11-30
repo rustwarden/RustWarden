@@ -79,7 +79,7 @@ impl Dest {
 
     /// Adds the rule (id 0) or replaces the one with its id, then applies it.
     pub fn save_rule(&self, mut rule: DestRule) -> Result<(), String> {
-        if !self.shared.elevated {
+        if !self.shared.can_filter() {
             return Err("Changing firewall rules needs administrator rights. Use \"Restart as administrator\".".into());
         }
         if let Some(problem) = rule.problem() {
@@ -220,7 +220,7 @@ impl Dest {
         if rules.is_empty() && !self.applied.load(Ordering::Relaxed) {
             return;
         }
-        if !self.shared.elevated {
+        if !self.shared.can_filter() {
             *lock(&self.status) = rules.iter().map(|r| (r.id, ("Needs administrator rights".to_owned(), true))).collect();
             return;
         }

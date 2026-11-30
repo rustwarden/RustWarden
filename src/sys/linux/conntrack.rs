@@ -160,8 +160,8 @@ pub fn dump() -> Result<Vec<CtFlow>, String> {
 #[derive(Default)]
 pub struct Owners {
     connected: HashMap<(u8, SocketAddr, SocketAddr), u32>,
-    /// UDP sockets that name no peer, by local address (which may be "any").
-    bound: HashMap<SocketAddr, u32>,
+    /// Sockets that name no peer (UDP, and listening TCP), by protocol and local address (which may be "any").
+    bound: HashMap<(u8, SocketAddr), u32>,
 }
 
 fn canonical(a: SocketAddr) -> SocketAddr {
@@ -171,26 +171,24 @@ fn canonical(a: SocketAddr) -> SocketAddr {
 impl Owners {
     pub fn add(&mut self, proto: u8, local: SocketAddr, remote: SocketAddr, pid: u32) {
         if remote.port() == 0 {
-            self.bound.insert(canonical(local), pid);
+            self.bound.insert((proto, canonical(local)), pid);
         } else {
             self.connected.insert((proto, canonical(local), canonical(remote)), pid);
         }
     }
 
     /// The owning process, or 0 when no socket matches (the kernel's own traffic, or a connection already closed).
+    /// Without a socket for the pair, the one waiting on the local address answers.
     pub fn pid(&self, proto: u8, local: SocketAddr, remote: SocketAddr) -> u32 {
         if let Some(pid) = self.connected.get(&(proto, local, remote)) {
             return *pid;
         }
-        if proto != UDP {
-            return 0;
-        }
         let any: [IpAddr; 2] = [Ipv4Addr::UNSPECIFIED.into(), Ipv6Addr::UNSPECIFIED.into()];
-        std::iter::once(local.ip()).chain(any).find_map(|ip| self.bound.get(&SocketAddr::new(ip, local.port())).copied()).unwrap_or(0)
+        std::iter::once(local.ip()).chain(any).find_map(|ip| self.bound.get(&(proto, SocketAddr::new(ip, local.port()))).copied()).unwrap_or(0)
     }
 
     /// The sockets of this machine now. Other users' processes are only visible as root.
-    fn read() -> Owners {
+    pub fn read() -> Owners {
         let inodes = super::conns::owners();
         let mut o = Owners::default();
         for s in super::etw::sockdiag::dump().unwrap_or_default() {
@@ -198,10 +196,13 @@ impl Owners {
                 o.add(TCP, s.local, s.remote, *pid);
             }
         }
-        for file in ["/proc/net/udp", "/proc/net/udp6"] {
+        // The socket dump leaves out listening TCP sockets (state 10); UDP isn't in it at all.
+        for (file, proto) in [("/proc/net/tcp", TCP), ("/proc/net/tcp6", TCP), ("/proc/net/udp", UDP), ("/proc/net/udp6", UDP)] {
             for s in super::conns::parse_sockets(&std::fs::read_to_string(file).unwrap_or_default()) {
-                if let Some(pid) = inodes.get(&s.inode) {
-                    o.add(UDP, s.local, s.remote, *pid);
+                if (proto == UDP || s.state == 10)
+                    && let Some(pid) = inodes.get(&s.inode)
+                {
+                    o.add(proto, s.local, s.remote, *pid);
                 }
             }
         }
@@ -298,10 +299,16 @@ fn nft(script: &str) -> Result<(), String> {
     if done.status.success() { Ok(()) } else { Err(format!("nft: {}", String::from_utf8_lossy(&done.stderr).trim())) }
 }
 
-/// The table that makes the kernel track connections. Declaring it before deleting it works whether or not it exists.
+const ACCOUNT_CHAINS: [(&str, &str); 2] = [("account_in", "input"), ("account_out", "output")];
+
+/// The chains that make the kernel track connections: declared (a no-op when there), emptied, then given their rule.
 fn table_script() -> String {
-    let chain = |name: &str, hook: &str| format!("  chain {name} {{\n    type filter hook {hook} priority -150; policy accept;\n    ct state established counter\n  }}\n");
-    format!("table {TABLE}\ndelete table {TABLE}\ntable {TABLE} {{\n{}{}}}\n", chain("account_in", "input"), chain("account_out", "output"))
+    ACCOUNT_CHAINS
+        .iter()
+        .map(|(name, hook)| {
+            format!("table {TABLE} {{\n  chain {name} {{\n    type filter hook {hook} priority -150; policy accept;\n  }}\n}}\nflush chain {TABLE} {name}\nadd rule {TABLE} {name} ct state established counter\n")
+        })
+        .collect()
 }
 
 /// Turns on connection tracking and its byte counters. Root only.
@@ -316,11 +323,36 @@ pub fn enable() -> Result<(), String> {
 }
 
 /// Undoes [`enable`]. Safe to call when nothing was enabled.
-pub fn restore() {
+pub fn disable() {
     if let Ok(before) = std::fs::read_to_string(ACCT_BEFORE) {
         let _ = std::fs::write(ACCT, before);
         let _ = std::fs::remove_file(ACCT_BEFORE);
     }
+    for (name, _) in ACCOUNT_CHAINS {
+        let _ = nft(&format!("table {TABLE}\nflush chain {TABLE} {name}\ndelete chain {TABLE} {name}\n"));
+    }
+}
+
+/// The chains that hand new connections to the daemon's queue, or empty ones when nothing could be refused.
+fn filter_script(on: bool) -> String {
+    [("filter_in", "input", "iifname"), ("filter_out", "output", "oifname")]
+        .iter()
+        .map(|(name, hook, device)| {
+            let rule = if on { format!("add rule {TABLE} {name} {device} != \"lo\" ct state new queue num {} bypass\n", super::nfqueue::QUEUE) } else { String::new() };
+            format!("table {TABLE} {{\n  chain {name} {{\n    type filter hook {hook} priority 0; policy accept;\n  }}\n}}\nflush chain {TABLE} {name}\n{rule}")
+        })
+        .collect()
+}
+
+/// Starts or stops sending new connections to the daemon.
+pub fn set_filtering(on: bool) -> Result<(), String> {
+    nft(&filter_script(on))
+}
+
+/// Removes everything RustWarden added to nftables, and undoes [`enable`].
+pub fn restore() {
+    disable();
+    // Declaring the table first makes deleting it work whether or not it exists.
     let _ = nft(&format!("table {TABLE}\ndelete table {TABLE}\n"));
 }
 
@@ -453,10 +485,12 @@ mod tests {
     }
 
     #[test]
-    fn the_table_script_replaces_only_rustwardens_table() {
+    fn the_nft_scripts_touch_only_rustwardens_chains() {
         let s = table_script();
-        assert!(s.starts_with("table inet rustwarden\ndelete table inet rustwarden\n"));
         assert!(s.contains("hook input priority -150; policy accept;") && s.contains("hook output"));
-        assert!(!s.contains("flush ruleset"));
+        assert!(!s.contains("flush ruleset") && !s.contains("delete table"));
+        let on = filter_script(true);
+        assert!(on.contains("add rule inet rustwarden filter_out oifname != \"lo\" ct state new queue num 4242 bypass"));
+        assert!(on.contains("flush chain inet rustwarden filter_in") && !filter_script(false).contains("queue"));
     }
 }

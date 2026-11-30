@@ -11,6 +11,9 @@ pub fn tool(name: &str) -> std::process::Command {
 /// The window never restarts itself as root: the daemon does the privileged work, so nothing offers it.
 pub const CAN_ELEVATE: bool = false;
 
+/// Why the firewall can't be changed.
+pub const FIREWALL_UNAVAILABLE: &str = "The firewall needs RustWarden's service to be running, and an administrator account.";
+
 /// Whether this process runs as root.
 pub fn is_elevated() -> bool {
     // SAFETY: geteuid has no preconditions.

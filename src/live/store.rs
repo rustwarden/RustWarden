@@ -172,6 +172,14 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    /// Whether firewall rules can be changed now: with administrator rights on Windows, through the daemon on Linux.
+    pub fn can_filter(&self) -> bool {
+        #[cfg(windows)]
+        return self.elevated;
+        #[cfg(not(windows))]
+        return crate::sys::firewall::available();
+    }
+
     pub fn new(settings: Settings, db_path: PathBuf, elevated: bool) -> Self {
         Self {
             settings: RwLock::new(settings),

@@ -10,6 +10,9 @@
 //! The socket is world-connectable but every connection is checked against the caller's real user id (`SO_PEERCRED`):
 //! only root and members of an administrator group get an answer, like Windows' "Run as administrator".
 
+use crate::sys::conntrack;
+use crate::sys::fwengine::{Conn, Store};
+use crate::sys::nfqueue::Queue;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -155,11 +158,86 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>, handler: Handler, allow: fn(
     }
 }
 
-/// The daemon's requests so far; the firewall and limits are added as the Linux `sys` modules gain their remote halves.
+/// Requests that need nothing but this program; the firewall's go to [`Firewall`].
 pub fn handle(method: &str, _params: &Value) -> Result<Value, String> {
     match method {
         "ping" => Ok(json!({ "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION") })),
         other => Err(format!("unknown request '{other}'")),
+    }
+}
+
+/// Requests that change the rules, after which the connection hook may need switching on or off.
+const FIREWALL_CHANGES: &[&str] = &["fw.add", "fw.remove", "fw.enable", "fw.restore", "fw.adopt", "fw.set_default"];
+
+/// The rules, shared by the requests that edit them and the thread that applies them to new connections.
+#[derive(Clone)]
+struct Firewall {
+    rules: Arc<Mutex<Result<Store, String>>>,
+}
+
+impl Firewall {
+    fn call(&self, method: &str, params: &Value) -> Result<Value, String> {
+        let mut rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
+        let store = rules.as_mut().map_err(|e| e.clone())?;
+        let reply = store.call(method, params)?;
+        if FIREWALL_CHANGES.contains(&method) {
+            conntrack::set_filtering(store.filtering()).map_err(|e| format!("The rule is saved but couldn't be applied: {e}"))?;
+        }
+        Ok(reply)
+    }
+
+    /// Gives every queued connection its verdict, reporting the refused outgoing ones. Ends only on failure.
+    fn watch(&self, queue: Queue, hub: &Hub) -> Result<(), String> {
+        let mut owners = conntrack::Owners::default();
+        queue.run(|p| {
+            let mut pid = owners.pid(p.proto, p.local, p.remote);
+            if pid == 0 {
+                owners = conntrack::Owners::read();
+                pid = owners.pid(p.proto, p.local, p.remote);
+            }
+            let program = if pid == 0 { None } else { crate::sys::apps::pid_path(pid) };
+            let interface = interface_name(p.interface);
+            let conn = Conn { outbound: p.outbound, program: program.as_deref(), proto: p.proto, local: p.local, remote: p.remote, interface: interface.as_deref() };
+            let allowed = self.rules.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(true, |s| s.allows(&conn));
+            if !allowed && p.outbound {
+                hub.publish("blocked", json!({ "app": program.unwrap_or_default(), "remote": p.remote.ip(), "proto": p.proto }));
+            }
+            allowed
+        })
+    }
+}
+
+fn interface_name(index: u32) -> Option<String> {
+    let mut name = [0 as libc::c_char; libc::IF_NAMESIZE];
+    // SAFETY: the buffer is IF_NAMESIZE long, as if_indextoname requires; on success it is NUL-terminated.
+    unsafe { (!libc::if_indextoname(index, name.as_mut_ptr()).is_null()).then(|| std::ffi::CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned()) }
+}
+
+/// Loads the rules and starts applying them. A failure is reported to whoever asks about the firewall.
+fn start_firewall(hub: Arc<Hub>) -> Firewall {
+    let path = crate::settings::admin_dir().join("firewall.json");
+    // The queue is taken before the rules that fill it are added.
+    let ready = Store::load(&path).and_then(|store| {
+        let queue = Queue::bind()?;
+        conntrack::set_filtering(store.filtering())?;
+        Ok((store, queue))
+    });
+    match ready {
+        Ok((store, queue)) => {
+            let firewall = Firewall { rules: Arc::new(Mutex::new(Ok(store))) };
+            let watcher = firewall.clone();
+            let _ = std::thread::Builder::new().name("firewall".into()).spawn(move || {
+                if let Err(e) = watcher.watch(queue, &hub) {
+                    eprintln!("the firewall {e}");
+                    *watcher.rules.lock().unwrap_or_else(|e| e.into_inner()) = Err(format!("The firewall {e}"));
+                }
+            });
+            firewall
+        }
+        Err(e) => {
+            eprintln!("no firewall: {e}");
+            Firewall { rules: Arc::new(Mutex::new(Err(e))) }
+        }
     }
 }
 
@@ -178,7 +256,7 @@ fn account(hub: &Hub) {
         eprintln!("counting traffic from connection tracking");
         crate::sys::conntrack::run_accounting(&stop, &mut publish)
     }) {
-        crate::sys::conntrack::restore();
+        crate::sys::conntrack::disable();
         eprintln!("counting TCP sockets only: {e}");
         crate::sys::etw::run_accounting(&stop, publish);
     }
@@ -206,6 +284,18 @@ fn on_stop(cleanup: fn()) {
     });
 }
 
+/// The window's side of one request: sends it to the daemon at `socket` and waits for the reply.
+pub fn request(socket: &std::path::Path, method: &str, params: Value) -> Result<Value, String> {
+    const GONE: &str = "RustWarden's service isn't running, or you aren't an administrator";
+    let mut stream = UnixStream::connect(socket).map_err(|_| GONE.to_owned())?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    write_line(&mut stream, &json!({ "id": 1, "method": method, "params": params })).map_err(|e| format!("Couldn't ask RustWarden's service ({e})"))?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).map_err(|e| format!("RustWarden's service didn't answer ({e})"))?;
+    let reply: Value = serde_json::from_str(&line).map_err(|_| GONE.to_owned())?;
+    if reply["ok"].as_bool() == Some(true) { Ok(reply["result"].clone()) } else { Err(reply["error"].as_str().unwrap_or(GONE).to_owned()) }
+}
+
 /// `rustwarden --daemon`: returns the process exit code.
 pub fn run() -> i32 {
     if !crate::sys::is_elevated() {
@@ -229,12 +319,15 @@ pub fn run() -> i32 {
     // Anyone may connect; `serve` checks who they are.
     let _ = std::fs::set_permissions(SOCKET, std::os::unix::fs::PermissionsExt::from_mode(0o666));
     let hub = Arc::new(Hub::default());
+    // Before accounting starts: both add chains to the same table, and this reports whether filtering works.
+    let firewall = start_firewall(hub.clone());
     let accounting = hub.clone();
     let _ = std::thread::Builder::new().name("accounting".into()).spawn(move || {
         account(&accounting);
     });
     eprintln!("rustwarden daemon {} listening on {SOCKET}", env!("CARGO_PKG_VERSION"));
-    serve(listener, hub, Arc::new(handle), is_admin);
+    let handler: Handler = Arc::new(move |method, params| if method.starts_with("fw.") { firewall.call(method, params) } else { handle(method, params) });
+    serve(listener, hub, handler, is_admin);
     0
 }
 
