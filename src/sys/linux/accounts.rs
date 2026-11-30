@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The people's accounts and root from `/etc/passwd` text: name to whether it can log in. System accounts are left out.
 fn parse_passwd(text: &str) -> BTreeMap<String, bool> {
@@ -31,6 +33,22 @@ fn cron_lines(text: &str) -> impl Iterator<Item = String> {
     text.lines().map(str::trim).filter(|l| l.starts_with(|c: char| c == '*' || c == '@' || c.is_ascii_digit())).map(|l| format!("crontab: {l}"))
 }
 
+/// This user's crontab. `crontab -l` writes a line to the system log each time and the monitor asks every few seconds,
+/// so an answer is kept for ten minutes.
+fn own_crontab() -> BTreeSet<String> {
+    static LAST: Mutex<Option<(Instant, BTreeSet<String>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, entries)) = &*last
+        && at.elapsed() < Duration::from_secs(600)
+    {
+        return entries.clone();
+    }
+    let out = std::process::Command::new("crontab").arg("-l").stdin(std::process::Stdio::null()).output();
+    let entries: BTreeSet<String> = out.ok().filter(|o| o.status.success()).map_or_else(BTreeSet::new, |o| cron_lines(&String::from_utf8_lossy(&o.stdout)).collect());
+    *last = Some((Instant::now(), entries.clone()));
+    entries
+}
+
 /// Cron job files, systemd timers and this user's crontab entries.
 pub fn scheduled_tasks() -> Result<BTreeSet<String>, String> {
     let mut out = BTreeSet::new();
@@ -40,11 +58,7 @@ pub fn scheduled_tasks() -> Result<BTreeSet<String>, String> {
     for dir in super::watch::unit_dirs() {
         out.extend(files(&dir, ".timer"));
     }
-    if let Ok(o) = std::process::Command::new("crontab").arg("-l").stdin(std::process::Stdio::null()).output()
-        && o.status.success()
-    {
-        out.extend(cron_lines(&String::from_utf8_lossy(&o.stdout)));
-    }
+    out.extend(own_crontab());
     Ok(out)
 }
 
