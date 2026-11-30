@@ -13,6 +13,8 @@ mod cleanup;
 mod clock;
 mod countries;
 mod credits;
+#[cfg(not(windows))]
+mod daemon;
 mod data;
 mod demo;
 mod destrules;
@@ -94,6 +96,9 @@ fn main() -> eframe::Result {
     // A screenshot run (shots.rs) is a plain start: no elevation, service hand-off or single-instance check.
     let shots = shots::folder();
     match std::env::args().nth(1).as_deref() {
+        // The Linux root daemon (started by systemd): firewall, accounting and limits for the window (see daemon.rs).
+        #[cfg(not(windows))]
+        Some("--daemon") => std::process::exit(daemon::run()),
         Some("--service") => {
             let _ = sys::autostart::run_dispatcher();
             return Ok(());

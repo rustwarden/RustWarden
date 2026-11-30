@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NetEvent {
     /// Payload bytes seen on a flow.
     Data { pid: u32, bytes: u32, udp: bool, send: bool, src: (IpAddr, u16), dst: (IpAddr, u16) },
@@ -295,8 +295,68 @@ impl Tracker {
     }
 }
 
-/// The accounting thread: polls the kernel twice a second and reports each program's TCP bytes.
+/// Polls the kernel twice a second until `stop`, calling `emit` for each program's TCP bytes. This is the daemon's
+/// accounting loop (root sees every user's sockets) and the window's fallback when no daemon is running.
 /// UDP (QUIC, DNS, WireGuard) has no per-socket counters; the daemon will add it from conntrack.
+pub fn run_accounting(stop: &std::sync::atomic::AtomicBool, mut emit: impl FnMut(NetEvent)) {
+    let mut tracker = Tracker::new();
+    let mut first = true;
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Ok(socks) = sockdiag::dump() {
+            tracker.events(socks, first).into_iter().for_each(&mut emit);
+            first = false;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// One event line from the daemon's stream: `{"event":"net","data":{..}}`.
+#[derive(serde::Deserialize)]
+struct Pushed {
+    event: String,
+    data: serde_json::Value,
+}
+
+/// Reads the daemon's event stream until `stop` or the connection ends. False when it could not connect.
+fn follow_daemon(stop: &std::sync::atomic::AtomicBool, tx: &SyncSender<NetEvent>) -> bool {
+    use std::io::{BufRead, BufReader, Write};
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(crate::daemon::SOCKET) else { return false };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    if stream.write_all(b"{\"id\":1,\"method\":\"subscribe\"}\n").is_err() {
+        return false;
+    }
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    let mut acknowledged = false;
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => return acknowledged,
+            Ok(_) if !acknowledged => {
+                // The first line is the reply: a refusal (not an administrator) means "use the local fallback".
+                if !line.contains("\"ok\":true") {
+                    return false;
+                }
+                acknowledged = true;
+            }
+            Ok(_) => {
+                if let Ok(p) = serde_json::from_str::<Pushed>(&line)
+                    && p.event == "net"
+                    && let Ok(ev) = serde_json::from_value::<NetEvent>(p.data)
+                    && tx.try_send(ev).is_err()
+                {
+                    DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => return acknowledged,
+        }
+    }
+    true
+}
+
+/// The traffic feed: from the daemon when it is running (it sees every user's programs), else from this
+/// process's own view of the kernel (only the user's own programs have a known owner).
 pub struct EtwSession {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -310,22 +370,34 @@ impl EtwSession {
         let thread = std::thread::Builder::new()
             .name("traffic-accounting".into())
             .spawn(move || {
-                let mut tracker = Tracker::new();
-                let mut first = true;
                 while !flag.load(std::sync::atomic::Ordering::Relaxed) {
-                    if let Ok(socks) = sockdiag::dump() {
-                        for ev in tracker.events(socks, first) {
-                            if tx.try_send(ev).is_err() {
-                                DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            }
-                        }
-                        first = false;
+                    if !follow_daemon(&flag, &tx) {
+                        // No daemon (or not allowed): account locally for a while, then try the daemon again.
+                        let local_stop = std::sync::atomic::AtomicBool::new(false);
+                        let started = Instant::now();
+                        run_accounting_until(&local_stop, &flag, started, &tx);
                     }
-                    std::thread::sleep(Duration::from_millis(500));
                 }
             })
             .map_err(|e| e.to_string())?;
         Ok(EtwSession { stop, thread: Some(thread) })
+    }
+}
+
+/// Local accounting for up to 30 seconds (so a daemon that starts later is picked up), or until `stop`.
+fn run_accounting_until(local_stop: &std::sync::atomic::AtomicBool, stop: &std::sync::atomic::AtomicBool, started: Instant, tx: &SyncSender<NetEvent>) {
+    let mut tracker = Tracker::new();
+    let mut first = true;
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) && !local_stop.load(std::sync::atomic::Ordering::Relaxed) && started.elapsed() < Duration::from_secs(30) {
+        if let Ok(socks) = sockdiag::dump() {
+            for ev in tracker.events(socks, first) {
+                if tx.try_send(ev).is_err() {
+                    DROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            first = false;
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
