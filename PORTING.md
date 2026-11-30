@@ -158,6 +158,18 @@ GNOME Shell 50.1, Wayland, VMware, AppArmor enabled, `kernel.apparmor_restrict_u
    `clear_color` returns zero alpha and the theme's acrylic setting lowers surface alpha, but there is no Windows backdrop behind it.
    Make it opaque on Linux and hide the acrylic/Mica settings there.
 
+**Fixed on the VM** (the list above describes `35d0616`)
+- 1, 2: Linux starts the traffic feed without elevation (`sys::CAN_ELEVATE`) and no longer shows the admin warning, link or menu entry.
+  With the daemon running, the window holds one connection to it. **Still open:** firewall, guard, DNS, capture and bandwidth screens and notes
+  can still mention administrator rights; hide them (next step 6). Nothing tells the user when the feed is the local fallback.
+- 3: real hide to tray, using patched copies in `vendor/winit` (unmaps the window, reports it occluded) and `vendor/eframe` (never presents
+  a hidden window). Each has a `RUSTWARDEN.md`; re-apply on upgrades. Three tray hide/show rounds passed on a Wayland protocol trace.
+- 4: app id `rustwarden` and `assets/linux/rustwarden.desktop`. The `.deb` must install it and `assets/icon.png` as
+  `hicolor/256x256/apps/rustwarden.png` (done by hand under `~/.local/share` on the VM).
+- 5: windows are opaque on Linux and the acrylic, Mica and popup opacity settings are hidden.
+- Restart (found afterwards): the new copy was killed with the old one under a systemd unit. Linux now `exec`s after the window closes.
+- Seen but not fixed: "Follow the Windows theme" and "Use Windows accent colour" still show on Linux.
+
 **Daemon** (`sudo`, run by hand): listens, `ping` and unknown-method replies are right, `subscribe` attributed a 5,000,000 byte loopback transfer
 to the correct pid. It reported 5,000,001 sent (probably the SYN counted in `bytes_acked`). Not tested: refusal of a non-admin, start under systemd.
 
