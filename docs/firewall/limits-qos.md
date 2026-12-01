@@ -1,5 +1,8 @@
 # Limits / QoS
 
+!!! info "Linux"
+    Upload **and download** limits work without any driver: the service drops what goes over a program's rate, so the program slows to it. A priority only marks packets (DSCP) for your router. The simulator and line speed sharing are Windows only.
+
 **Firewall > Limits / QoS**, also in the RustWarden menu.
 
 Cap how fast a program can use the network, for example *Dropbox may upload at 2 Mbps at most*, or give programs a priority.

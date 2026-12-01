@@ -1,5 +1,8 @@
 # DNS Log
 
+!!! info "Linux"
+    The service reads DNS answers on this computer. Encrypted DNS (DoH, DoT) is not shown.
+
 **Network > DNS Log**
 
 ![DNS log](../screenshots/dns-log.png)

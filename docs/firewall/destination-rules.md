@@ -1,5 +1,8 @@
 # Destination Rules
 
+!!! info "Linux"
+    **Block by domain** is always there on Linux, without a driver. It lasts while RustWarden is running.
+
 **Firewall > Destination Rules**, also in the RustWarden menu.
 
 Per-program rules decide *whether* a program may connect. Destination rules decide *where to*. You can:

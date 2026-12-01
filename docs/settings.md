@@ -1,5 +1,8 @@
 # Settings reference
 
+!!! info "Linux"
+    Settings that only make sense on Windows (driver, Windows service, Windows components, Mica and acrylic) are not shown on Linux.
+
 Every page of **Settings**, with a link to where each feature is explained. Most changes apply when you press **Save**. **Cancel** throws them away.
 
 ## General

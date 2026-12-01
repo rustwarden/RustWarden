@@ -155,3 +155,5 @@
 - [Norman] feat: the plugins work on Linux: the speed test and Cloudflare tunnel download their Linux programs, thinkbroadband signs in through WebKitGTK, and UPnP finds the router.
 - [Norman] feat: releases build and test Windows and Linux together and publish both or neither. Linux updates download the package, check its signature and install it after asking for your password.
 - [Norman] fix: Linux says what is true there instead of naming Windows features, and hides what only Windows can do.
+- [Norman] feat: Settings > Other > Backup > Uninstall RustWarden removes it on Windows (rules, driver, service, startup entry) and Linux (the package, after asking for your password), and can delete your settings and history.
+- [Norman] fix: the Windows tests compile again.

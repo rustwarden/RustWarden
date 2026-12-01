@@ -1,5 +1,12 @@
 # Troubleshooting and FAQ
 
+!!! info "Linux"
+    **Is the service running?** `systemctl status rustwarden` and `journalctl -u rustwarden` show it. Only administrators and members of the `rustwarden` group may use it.
+    
+    **No popups in the corner?** Log out and back in once, then check that **RustWarden popups** is on in the Extensions app.
+    
+    **Something blocked by AppArmor?** `journalctl -k | grep DENIED` shows it: please include that in a bug report.
+
 ## A program (or everything) lost its internet
 
 1. Open the **Firewall** tab and check the program's **Incoming / Outgoing / Local** chips. Look out for an orange hourglass, which is a [scheduled block](firewall/index.md#block-after-n-minutes).

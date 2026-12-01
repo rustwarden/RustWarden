@@ -1,5 +1,8 @@
 # Key ideas
 
+!!! info "Linux"
+    Where this page says administrator rights or Windows Firewall, Linux uses RustWarden's service and nftables. See [RustWarden on Linux](install-linux.md).
+
 The rest of the guide relies on a few ideas. Each one is explained once here.
 
 ## Live and Demo mode

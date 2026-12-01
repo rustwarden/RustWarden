@@ -1,5 +1,8 @@
 # Rescue: removing every RustWarden rule
 
+!!! info "Linux"
+    Stopping the service lifts its blocking at once: `sudo systemctl stop rustwarden`. `sudo rustwarden --remove-all-rules` deletes every rule and limit. Rules made by other programs are not touched.
+
 If a block goes wrong, there are three ways to undo **everything** RustWarden has done to your firewall. Each one removes only RustWarden's own rules. Rules made by Windows, other firewall apps or by hand are never touched.
 
 ## 1. Restore firewall defaults (in the app)

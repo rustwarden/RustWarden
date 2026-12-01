@@ -1,5 +1,8 @@
 # Live Connections
 
+!!! info "Linux"
+    The list shows **TCP** connections only. **End** works for IPv4 and IPv6, and right-clicking a connection captures its packets to a `.pcap` file.
+
 **Firewall > Live Connections**
 
 ![Live connections](../screenshots/live-connections.png)

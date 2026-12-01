@@ -4,7 +4,10 @@ Branch: `ccr-ec87129f-hadxx4` (side branch; **never touch `main`** until the use
 This file is the full context for whoever continues the work (another Claude session, on the user's Ubuntu 26.04 VM or here).
 Read `AGENTS.md` too; it was updated for this port.
 
-## Current status (2026-11-30, code at `c1d5371`) — read this first
+## Current status (2026-12-01, release 2.0.0 from `main`) — read this first
+
+The user approved releasing 2.0.0 with **Linux marked beta**, before testing the install themselves. Both platforms have
+**Settings > Other > Backup > Uninstall RustWarden** (`src/uninstall.rs`; untried live on both).
 
 The user asked the Ubuntu VM session to finish the whole port, **feature parity first** ("as much as we can"), then packaging.
 Other sessions: check with the user before working on this list, and pull before pushing. Where later sections disagree with this one,

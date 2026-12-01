@@ -10,7 +10,7 @@ A fast, native network monitor and firewall front-end for Windows and Linux, wri
 
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)
-![Linux](https://img.shields.io/badge/platform-Ubuntu%2026.04-E95420?logo=ubuntu&logoColor=white)
+![Linux](https://img.shields.io/badge/platform-Ubuntu%2026.04%20(beta)-E95420?logo=ubuntu&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-egui-blueviolet)
 
 📖 **Documentation: [rustwarden.github.io/RustWarden](https://rustwarden.github.io/RustWarden/)**, a full user guide to every feature.
@@ -59,7 +59,7 @@ Grab `RustWarden.exe` from the [latest release](https://github.com/rustwarden/Ru
 
 On Windows it is a single self-contained file: nothing to install, no Rust toolchain and no Visual C++ redistributable. Windows 10/11 is all it needs.
 
-On **Ubuntu 26.04** (GNOME, Wayland), download `RustWarden.deb` and run `sudo apt install ./RustWarden.deb`. See [RustWarden on Linux](https://rustwarden.github.io/RustWarden/getting-started/install-linux/), including what is not available there.
+**Linux (beta).** On **Ubuntu 26.04** (GNOME, Wayland), download `RustWarden.deb` and run `sudo apt install ./RustWarden.deb`. See [RustWarden on Linux](https://rustwarden.github.io/RustWarden/getting-started/install-linux/), including what is not available there.
 
 ## Build from source
 

@@ -1,5 +1,8 @@
 # The Firewall tab
 
+!!! info "Linux"
+    On Linux the rules are RustWarden's own **nftables** table, applied by its service, so no administrator password is asked for. Modes, per-program rules and rulesets work as described here. **Windows components**, **Import existing firewall rules**, the **Windows** section and Windows services do not exist there. A refused connection times out instead of failing at once.
+
 ![Firewall tab](../screenshots/protect.png)
 
 The **Firewall** tab lists every program that has used the network and lets you decide what each one may do. RustWarden doesn't filter traffic itself: it writes rules into the **Windows Firewall**, tagged as RustWarden's own (see [RustWarden's own rules](../getting-started/concepts.md#rustwardens-own-rules)).

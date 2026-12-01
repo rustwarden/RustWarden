@@ -1,5 +1,8 @@
 # Plugins
 
+!!! info "Linux"
+    The built-in plugins work on Linux. The speed test and Cloudflare Tunnel download their Linux programs.
+
 **Settings > Plugins**
 
 Every integration in RustWarden is a **plugin**: Home Assistant, Speedtest, Ping Monitor, VirusTotal, the notification services and more. Built-in plugins ship inside `RustWarden.exe`. You can also add **third-party** plugins: `.wasm` files that run in a sandbox.

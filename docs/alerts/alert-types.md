@@ -1,5 +1,8 @@
 # Alert types
 
+!!! info "Linux"
+    The same monitors watch Linux's own places: user accounts, cron jobs and systemd timers, trusted certificates, startup entries and services, SSH and remote desktop sessions, and microphone or camera use. The port scan, DHCP server and TLS fingerprint alerts need no driver. Alerts can go to the journal (`journalctl -t RustWarden`) instead of the Windows event log.
+
 Every monitor RustWarden has, grouped by what it watches. Each one has its own switch and delivery options in **Settings > Alerts > Alert types** (see [Setting up alerts](index.md#setting-up-alerts)). Monitors marked *(Driver mode)* appear only when [Driver mode](../driver-mode.md) is on and the driver is installed.
 
 ## Programs

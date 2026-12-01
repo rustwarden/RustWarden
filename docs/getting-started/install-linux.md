@@ -1,5 +1,8 @@
 # RustWarden on Linux
 
+!!! warning "Beta"
+    Linux support is **in beta**. Expect rough edges, and please [report them](https://github.com/rustwarden/RustWarden/issues). The VPN features in particular have had little real-world testing on Linux.
+
 RustWarden runs on **Ubuntu 26.04** with GNOME on Wayland. Other Debian-based systems may work but are not what it is tested on.
 
 ## Installing
@@ -24,6 +27,10 @@ sudo adduser USERNAME rustwarden
 ```
 
 ## Removing it
+
+In RustWarden, open **Settings > Other > Backup > Uninstall RustWarden**. It asks for your password and removes the package, and can delete your settings and history too.
+
+Or from a terminal:
 
 ```bash
 sudo apt remove rustwarden

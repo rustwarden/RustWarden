@@ -2,6 +2,8 @@
 
 ## Updates
 
+On Linux, RustWarden downloads the new package, checks its signature and asks for your password to install it.
+
 RustWarden checks for a new version when it starts and every few hours. If the check fails, it quietly does nothing. **RustWarden menu > Check for updates** checks straight away.
 
 - Releases are read from the [GitHub releases](https://github.com/rustwarden/RustWarden/releases) of this project.
@@ -90,8 +92,9 @@ It deters casual changes. It isn't a defence against an administrator who's dete
 
 ## Uninstalling RustWarden
 
-1. **RustWarden menu > Restore firewall defaults** to remove every rule and QoS policy.
-2. If you installed them: **Settings > Other > Advanced > Remove driver…** and **Uninstall service…**.
-3. **Settings > General > General**: switch off **Start RustWarden when Windows starts**.
-4. **Settings > Other > Backup > Clean up** (optional, deletes downloads).
-5. Exit RustWarden and delete `RustWarden.exe`. To remove all data, also delete `%APPDATA%\RustWarden`, `%LOCALAPPDATA%\RustWarden` and `C:\Program Files\RustWarden`.
+**Settings > Other > Backup > Uninstall RustWarden…** removes it, after listing what will go. Tick **Also delete my settings and history** to remove your data as well.
+
+- **Windows:** removes RustWarden's firewall rules and limits, its driver, service and startup entry, then closes and names the exe to delete (RustWarden is a single file). It needs administrator rights.
+- **Linux:** asks for your password and removes the package, which stops the service and lifts its blocking. From a terminal, `sudo apt remove rustwarden` does the same (`purge` also deletes the saved rules).
+
+Rules made by Windows, other programs or by hand are never touched.

@@ -1,5 +1,8 @@
 # Driver mode
 
+!!! info "Linux"
+    There is no Driver mode on Linux and nothing to install. RustWarden's service does most of this itself: download limits, block by domain, packet capture, host names, QUIC fallback, forced DNS and the port scan, DHCP and TLS fingerprint alerts. The network-condition simulator, line speed sharing and UDP rows in Live Connections are Windows only.
+
 RustWarden normally needs **no driver**: everything is done with the Windows Firewall, Windows QoS and Windows' own event tracing. **Driver mode** is an optional extra that adds features which need to see individual packets.
 
 ## What it adds

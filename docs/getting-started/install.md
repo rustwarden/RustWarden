@@ -1,5 +1,8 @@
 # Installing and first run
 
+!!! info "Linux"
+    This page is about Windows. For Ubuntu (beta), see [RustWarden on Linux](install-linux.md).
+
 ## Download
 
 Download `RustWarden.exe` from the [latest release on GitHub](https://github.com/rustwarden/RustWarden/releases/latest). When there are changes, a new release is built every night. Each release has a `RustWarden.exe.sha256` file beside it so you can check the download.
