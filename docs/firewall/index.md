@@ -112,6 +112,9 @@ The buttons along the bottom are:
 2. Click any window: a browser, a game, even Explorer or the taskbar.
 3. RustWarden asks whether to block that program **in both directions**.
 
+!!! note "On Linux"
+    GNOME's RustWarden extension does the picking, so the entry shows only while that extension is switched on (it is greyed out in the tray menu otherwise). After an update that changes the extension, log out and back in once; RustWarden asks you to if you try before then.
+
 **Esc** or a right-click cancels, and a banner at the top of the screen reminds you of this. The rules it makes are ordinary RustWarden rules, so they show on the Firewall tab and are removed by **Restore firewall defaults**. In Demo mode it only says what it would block.
 
 ## Firewall rulesets

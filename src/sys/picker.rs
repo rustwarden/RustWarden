@@ -179,9 +179,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     }
 }
 
+/// Whether the picker can be offered.
+pub fn available() -> bool {
+    true
+}
+
 /// Runs the picker on its own thread and calls `on_done` with the program clicked (`None` if cancelled).
-pub fn start(on_done: impl FnOnce(Option<Pick>) + Send + 'static) {
-    std::thread::spawn(move || on_done(run()));
+pub fn start(on_done: impl FnOnce(Result<Option<Pick>, String>) + Send + 'static) {
+    std::thread::spawn(move || on_done(Ok(run())));
 }
 
 fn run() -> Option<Pick> {

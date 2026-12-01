@@ -416,6 +416,9 @@ struct ScannerLoad {
     scan: ScanState,
 }
 
+/// The picker's answer: the program clicked, `None` when cancelled, or why it couldn't pick.
+type Picked = Result<Option<crate::sys::picker::Pick>, String>;
+
 pub struct RustWarden {
     pub backend: Arc<dyn Backend>,
     pub settings: Settings,
@@ -529,7 +532,7 @@ pub struct RustWarden {
     pub(crate) tray_act: Option<crate::ui::TrayAct>,
     /// The "Block an app by clicking it" picker: running now, and its answer (the program, or `None` when cancelled).
     pub(crate) picking: bool,
-    pub(crate) picked: Arc<Mutex<Option<Option<crate::sys::picker::Pick>>>>,
+    pub(crate) picked: Arc<Mutex<Option<Picked>>>,
     /// A timed Prompt: when it ends (unix time) and the mode to go back to (`None` was Disabled).
     pub(crate) prompt_timer: Option<(i64, Option<FirewallMode>)>,
     /// The mode seen at the last poll (`None` before the first), to notice Prompt being switched on.
@@ -1371,7 +1374,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                 self.open_settings();
                 ui.close();
             }
-            if row(ui, Icon::Click, "Block an app by clicking it") {
+            if crate::sys::picker::available() && row(ui, Icon::Click, "Block an app by clicking it") {
                 self.start_picker(&ctx);
                 ui.close();
             }
@@ -1760,7 +1763,14 @@ Start RustWarden as administrator once: it undoes Block All automatically."
     fn poll_picker(&mut self, ctx: &egui::Context) {
         let Some(pick) = self.picked.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         self.picking = false;
-        let Some(pick) = pick else { return };
+        let pick = match pick {
+            Ok(Some(pick)) => pick,
+            Ok(None) => return,
+            Err(why) => {
+                self.show_window(ctx, true);
+                return self.notify(&why);
+            }
+        };
         // Started from the tray, the window may be hidden, and the confirmation is in it.
         self.show_window(ctx, true);
         let own = std::env::current_exe().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -1948,6 +1958,7 @@ impl eframe::App for RustWarden {
                 prompt_minutes: self.settings.prompt_minutes,
                 snoozed: self.backend.alerts_snoozed(),
                 live: self.caps.live,
+                picker: crate::sys::picker::available(),
             };
             if let Some(tray) = &mut self.tray {
                 tray.set_menu(state);

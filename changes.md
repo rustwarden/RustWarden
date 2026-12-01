@@ -162,3 +162,4 @@
 - [Norman] fix(linux): the speed test no longer fails with "speedtest gave no result ()": RustWarden closed the program's error output, which killed it at its first message.
 - [Norman] fix: a failed speed test now says why. The speed test writes its errors next to its licence notice, and only the start of that notice was shown.
 - [Norman] fix(linux): the service no longer fills the system log with thousands of AppArmor refusals an hour. Checking that a window's user is an administrator asks systemd's user databases, which the profile now allows, and the answer is reused for 30 seconds instead of being looked up for every request.
+- [Norman] fix(linux): "Block an app by clicking it" works: it did nothing, because Wayland lets no program see other windows. RustWarden's GNOME extension now tints the window under the mouse and answers with the program clicked, and the entry is in the tray menu too. The extension is updated, so log out and back in once.

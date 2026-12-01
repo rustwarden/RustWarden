@@ -20,6 +20,11 @@ itself after an update or a hand upgrade (`sys/linux/base.rs::upgraded`; checked
 an upgrade because `current_exe()` ends in " (deleted)": use `sys::program_path()` on Linux. The in-app install through
 `pkexec` is still untried: it needs a release newer than the installed one.
 
+**2.0.5:** "Block an app by clicking it" works on Linux through the GNOME extension (`PickWindow` on
+`org.rustwarden.Popups`; `sys/linux/picker.rs`); the extension is version 2, and GNOME loads it only at the next
+sign-in. Tested in a headless GNOME Shell with a virtual pointer. The 2.0.3 and 2.0.4 releases and tags were withdrawn
+too, their notes combined into 2.0.5's.
+
 **2.0.4:** a failed speed test shows the program's own error (it writes errors to stderr); the daemon reuses its
 administrator check for 30 s and its AppArmor profile allows the `userdb` sockets that check asks. The in-app update
 (2.0.2 to 2.0.3) was confirmed working by the user.

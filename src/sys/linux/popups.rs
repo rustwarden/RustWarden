@@ -4,7 +4,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-const BUS_NAME: &str = "org.rustwarden.Popups";
+pub(super) const BUS_NAME: &str = "org.rustwarden.Popups";
+pub(super) const OBJECT_PATH: &str = "/org/rustwarden/Popups";
 
 /// `gdbus`'s answer to `NameHasOwner`.
 fn owned(reply: &str) -> bool {
@@ -18,6 +19,12 @@ pub fn active() -> bool {
         .stdin(std::process::Stdio::null())
         .output();
     out.is_ok_and(|o| owned(&String::from_utf8_lossy(&o.stdout)))
+}
+
+/// Whether the extension GNOME is running is this version's: an updated one is loaded only at the next sign-in.
+pub fn up_to_date() -> bool {
+    let out = std::process::Command::new("gdbus").args(["introspect", "--session", "--dest", BUS_NAME, "--object-path", OBJECT_PATH]).stdin(std::process::Stdio::null()).output();
+    out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("PickWindow"))
 }
 
 /// Whether popups may be windows of their own. Looked up in the background (the first answer is "no"), since the window

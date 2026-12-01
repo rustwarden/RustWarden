@@ -1,8 +1,8 @@
 {
     "uuid": "rustwarden-popups@rustwarden.github.io",
     "name": "RustWarden popups",
-    "description": "Places RustWarden's alerts and connection prompts in a corner of the screen, above other windows.",
+    "description": "Places RustWarden's alerts and connection prompts in a corner of the screen, above other windows, and lets you block an app by clicking its window.",
     "shell-version": ["46", "47", "48", "49", "50"],
     "url": "https://github.com/rustwarden/RustWarden",
-    "version": 1
+    "version": 2
 }

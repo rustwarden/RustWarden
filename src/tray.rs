@@ -90,6 +90,8 @@ pub struct MenuState {
     pub prompt_minutes: u32,
     pub snoozed: bool,
     pub live: bool,
+    /// Whether "Block an app by clicking it" can be offered.
+    pub picker: bool,
 }
 
 #[cfg(not(windows))]
@@ -108,6 +110,7 @@ fn checked(s: &MenuState, act: TrayAct) -> bool {
 fn enabled(s: &MenuState, act: TrayAct) -> bool {
     match act {
         TrayAct::Snooze => s.live,
+        TrayAct::PickApp => s.picker,
         TrayAct::Mode(mode) => FirewallMode::ALL.iter().zip(s.modes).any(|(m, on)| *m == mode && on),
         _ => true,
     }
@@ -130,10 +133,10 @@ pub struct Tray {
     pub rx: Receiver<TrayCmd>,
 }
 
-/// Builds the menu. Returns it with every entry's id and action, and the entries that carry a tick.
+/// Builds the menu. Returns it with every entry's id and action, the entries that carry a tick, and the picker's.
 #[cfg(not(windows))]
 #[allow(clippy::type_complexity)]
-fn build_menu() -> (tray_icon::menu::Menu, Vec<(tray_icon::menu::MenuId, TrayAct)>, Vec<(tray_icon::menu::CheckMenuItem, TrayAct)>) {
+fn build_menu() -> (tray_icon::menu::Menu, Vec<(tray_icon::menu::MenuId, TrayAct)>, Vec<(tray_icon::menu::CheckMenuItem, TrayAct)>, tray_icon::menu::MenuItem) {
     use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
     let menu = Menu::new();
     let (mut ids, mut ticks) = (Vec::new(), Vec::new());
@@ -148,6 +151,10 @@ fn build_menu() -> (tray_icon::menu::Menu, Vec<(tray_icon::menu::MenuId, TrayAct
     let _ = menu.append(&theme);
     item(None, "Alerts", TrayAct::Alerts);
     item(None, "Settings...", TrayAct::Settings);
+    // Greyed until the GNOME extension answers: it does the picking.
+    let pick = MenuItem::new("Block an app by clicking it", false, None);
+    let _ = menu.append(&pick);
+    ids.push((pick.id().clone(), TrayAct::PickApp));
     let mut tick = |to: Option<&Submenu>, label: &str, act: TrayAct| {
         let entry = CheckMenuItem::new(label, true, false, None);
         let _ = to.map_or_else(|| menu.append(&entry), |s| s.append(&entry));
@@ -175,7 +182,7 @@ fn build_menu() -> (tray_icon::menu::Menu, Vec<(tray_icon::menu::MenuId, TrayAct
         ids.push((entry.id().clone(), act));
     }
     ids.extend(ticks.iter().map(|(entry, act)| (entry.id().clone(), *act)));
-    (menu, ids, ticks)
+    (menu, ids, ticks, pick)
 }
 
 #[cfg(not(windows))]
@@ -195,7 +202,7 @@ impl Tray {
                     let _ = ready_tx.send(Err(format!("GTK didn't start: {e}")));
                     return;
                 }
-                let (menu, ids, ticks) = build_menu();
+                let (menu, ids, ticks, pick) = build_menu();
                 // Ticking an entry from here must not read as the user picking it.
                 let ticking = std::sync::Arc::new(AtomicBool::new(false));
                 let quiet = ticking.clone();
@@ -227,6 +234,7 @@ impl Tray {
                                     entry.set_checked(checked(&state, *act));
                                     entry.set_enabled(enabled(&state, *act));
                                 }
+                                pick.set_enabled(enabled(&state, TrayAct::PickApp));
                                 ticking.store(false, Ordering::SeqCst);
                             }
                         }
@@ -268,7 +276,8 @@ mod menu_tests {
 
     #[test]
     fn the_menu_ticks_what_is_chosen_and_offers_what_can_be() {
-        let state = MenuState { theme: None, mode: Some(FirewallMode::AskToConnect), modes: [true, false, true], prompt_minutes: PROMPT_FOR[1], snoozed: false, live: false };
+        let state = MenuState { theme: None, mode: Some(FirewallMode::AskToConnect), modes: [true, false, true], prompt_minutes: PROMPT_FOR[1], snoozed: false, live: false, picker: false };
+        assert!(!enabled(&state, TrayAct::PickApp) && enabled(&MenuState { picker: true, ..state.clone() }, TrayAct::PickApp));
         assert!(checked(&state, TrayAct::Mode(FirewallMode::AskToConnect)) && !checked(&state, TrayAct::Disable));
         assert!(checked(&state, TrayAct::Theme(None)) && !checked(&state, TrayAct::Theme(Some(Theme::Dark))));
         assert!(checked(&state, TrayAct::PromptFor(PROMPT_FOR[1])) && !checked(&state, TrayAct::Snooze));

@@ -17,7 +17,7 @@ The package adds:
 
 - **The RustWarden service**, which starts by itself. It does the work that needs administrator rights: counting traffic, the firewall and bandwidth limits. The window runs as you and never asks for a password to do it.
 - **The window**, in your application list as RustWarden.
-- **A GNOME extension** that places RustWarden's alerts and connection prompts in the bottom right corner. The package switches it on and offers to log you out, because GNOME only loads a new extension when you sign in. Until then, popups appear inside the window and as desktop notifications.
+- **A GNOME extension** that places RustWarden's alerts and connection prompts in the bottom right corner and lets you [block an app by clicking it](../firewall/index.md#block-an-app-by-clicking-it). The package switches it on and offers to log you out, because GNOME only loads a new extension when you sign in. Until then, popups appear inside the window and as desktop notifications.
 - **AppArmor profiles** for the service and the window.
 
 Only administrators (the `sudo` group) and members of the `rustwarden` group may use the service. A change to who that is applies within 30 seconds. To let another account use it:

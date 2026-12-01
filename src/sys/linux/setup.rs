@@ -60,7 +60,7 @@ pub fn disable() {
 
 /// Asks whether to log out now. GNOME then asks to confirm, and lets programs with unsaved work object.
 fn offer_logout() {
-    let text = "RustWarden is installed. Log out and back in to finish: GNOME can then show its alerts and connection prompts in the corner of the screen.\n\nSave your work first.";
+    let text = "Log out and back in to finish setting up RustWarden: GNOME then loads its extension, which shows alerts and connection prompts in the corner of the screen and lets you block an app by clicking it.\n\nSave your work first.";
     let yes = Command::new("zenity")
         .args(["--question", "--title=RustWarden", "--width=380", "--ok-label=Log out now", "--cancel-label=Later", &format!("--text={text}")])
         .stdin(Stdio::null())
@@ -75,12 +75,12 @@ fn marker() -> std::path::PathBuf {
     crate::settings::config_dir().join("extension-enabled")
 }
 
-/// Switches the extension on and, if GNOME hasn't loaded it yet, offers to log out. Blocks while the question is open.
+/// Switches the extension on and, if GNOME hasn't loaded this version of it yet, offers to log out. Blocks while the question is open.
 fn set_up() {
     enable();
     let _ = std::fs::create_dir_all(crate::settings::config_dir());
     let _ = std::fs::write(marker(), "");
-    if !super::popups::active() {
+    if !super::popups::up_to_date() {
         offer_logout();
     }
 }
