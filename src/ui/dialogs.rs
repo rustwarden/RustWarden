@@ -176,14 +176,35 @@ impl RustWarden {
             self.update_offered = Some(rel.version.clone());
             self.dialog = Some(Dialog::Update(UpdateView::Available(rel)));
         }
-        // Only the Windows build updates itself; on Linux the package manager does.
-        if cfg!(windows) && std::time::Instant::now() >= self.next_update_check {
+        #[cfg(not(windows))]
+        self.restart_if_upgraded(ctx);
+        if std::time::Instant::now() >= self.next_update_check {
             self.next_update_check = std::time::Instant::now() + std::time::Duration::from_secs(6 * 3600);
             self.check_for_updates(ctx, false);
         }
     }
 
+    /// Moves to the new program when the package was upgraded underneath this one, by an update from here or by hand.
+    #[cfg(not(windows))]
+    fn restart_if_upgraded(&mut self, ctx: &Context) {
+        // An update installed from here restarts once it has finished; a dialog being worked in isn't thrown away.
+        if (self.dialog.is_none() || !self.window_visible) && crate::sys::upgraded() {
+            if !self.window_visible {
+                crate::sys::stay_hidden_on_restart();
+            }
+            self.restart_now(ctx);
+        }
+    }
+
+    /// The package is installed: this process becomes the new program once the window has closed.
+    #[cfg(not(windows))]
+    fn restart_into(&mut self, ctx: &Context, _installed: std::path::PathBuf) {
+        self.dialog = None;
+        self.restart_now(ctx);
+    }
+
     /// Starts the freshly installed exe (already elevated, so it skips the "is it running" check) and closes this one.
+    #[cfg(windows)]
     fn restart_into(&mut self, ctx: &Context, exe: std::path::PathBuf) {
         // The service runs the old image (now `.old`); stopping and starting it (we are admin) moves it onto the new exe and opens the new window.
         let started = if crate::sys::is_elevated() {
@@ -846,7 +867,7 @@ impl RustWarden {
                             });
                             let pct = crate::update::PROGRESS.load(std::sync::atomic::Ordering::Relaxed);
                             ui.add(egui::ProgressBar::new(pct as f32 / 100.0).show_percentage());
-                            ui.label("RustWarden restarts when it is done.");
+                            ui.label(if cfg!(windows) { "RustWarden restarts when it is done." } else { "You are asked for your password to install it. RustWarden restarts when it is done." });
                             ctx.request_repaint_after(std::time::Duration::from_millis(100));
                         }
                         UpdateView::CheckFailed(e) | UpdateView::InstallFailed(e) => {
@@ -1534,10 +1555,9 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Ou
 }
 
 fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
-    // Linux has no Updates page: the package manager updates RustWarden there.
-    let pages: &[&str] = if cfg!(windows) { &["General", "Backup", "Updates", "Advanced"] } else { &["General", "Backup", "Advanced"] };
-    let page = page_tabs(ui, pages);
-    match if cfg!(windows) || page < 2 { page } else { page + 1 } {
+    // Everything on the Advanced page (the driver and the Windows service) is Windows only.
+    let pages: &[&str] = if cfg!(windows) { &["General", "Backup", "Updates", "Advanced"] } else { &["General", "Backup", "Updates"] };
+    match page_tabs(ui, pages) {
         0 => {
             group(ui, "", |c| {
                 let mut demo = s.mode == Mode::Demo;
@@ -1666,9 +1686,6 @@ fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
             });
         }
         _ => {
-            if !cfg!(windows) {
-                return;
-            }
             group(ui, "Driver", |c| {
                 c.row(
                     "App mode",

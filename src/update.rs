@@ -226,13 +226,9 @@ pub fn install(rel: &Release) -> Result<PathBuf, String> {
     let dir = crate::settings::data_dir().join("update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
-    for (url, name) in [(&rel.sha_url, SAVED[1]), (&rel.sig_url, SAVED[2])] {
-        download(url, 0, &dir, name)?;
-    }
-    download(&rel.exe_url, rel.exe_size, &dir, SAVED[0])?;
-    // Checked here too, so a bad download is reported without asking for a password.
-    verify_package(&dir)?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Checked before asking, so a bad download is reported without asking for a password.
+    fetch_package(rel, &dir)?;
+    let exe = crate::sys::program_path().map_err(|e| e.to_string())?;
     let out = std::process::Command::new("pkexec").arg(exe).arg("--install-update").arg(&dir).stdin(std::process::Stdio::null()).output();
     let _ = std::fs::remove_dir_all(&dir);
     let out = out.map_err(|e| format!("Can't ask for permission to install ({e})"))?;
@@ -242,6 +238,16 @@ pub fn install(rel: &Release) -> Result<PathBuf, String> {
         Some(126 | 127) => Err("No permission was given, so nothing was installed.".into()),
         _ => Err(String::from_utf8_lossy(&out.stderr).lines().rfind(|l| !l.trim().is_empty()).unwrap_or("The installation failed.").to_owned()),
     }
+}
+
+/// Downloads the release's package and its signed checksum into `dir` and checks them; returns the signed version.
+#[cfg(not(windows))]
+fn fetch_package(rel: &Release, dir: &Path) -> Result<String, String> {
+    for (url, name) in [(&rel.sha_url, SAVED[1]), (&rel.sig_url, SAVED[2])] {
+        download(url, 0, dir, name)?;
+    }
+    download(&rel.exe_url, rel.exe_size, dir, SAVED[0])?;
+    verify_package(dir)
 }
 
 /// Checks the signature on the saved checksum and the package against it; returns the signed version.
@@ -495,6 +501,20 @@ fn is_newer(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(windows))]
+    #[ignore = "asks GitHub and downloads the latest release's package"]
+    fn live_check_and_download() {
+        let Checked::Latest(history) = check("", UpdateChannel::Release).unwrap() else { panic!("this build should be the newest") };
+        let latest = history.first().unwrap().version.clone();
+        let base = format!("https://github.com/rustwarden/RustWarden/releases/download/v{latest}/RustWarden.deb");
+        let rel = Release { version: latest.clone(), history: Vec::new(), exe_url: base.clone(), exe_size: 0, sha_url: format!("{base}.sha256"), sig_url: format!("{base}.sha256.sig") };
+        let dir = std::env::temp_dir().join(format!("rw-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(fetch_package(&rel, &dir).unwrap(), latest);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn compares_versions() {

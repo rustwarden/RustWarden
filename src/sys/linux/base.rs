@@ -1,7 +1,8 @@
 //! Linux base helpers for `sys` (the counterpart of `win_base.rs`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// A system tool by its bare name (Linux resolves it through PATH; privileged code should use [`tool_path`]).
 pub fn tool(name: &str) -> std::process::Command {
@@ -76,10 +77,83 @@ pub fn watch_stop_signals() {
 /// The program to become once the window has closed, when a restart was asked for.
 static RESTART: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// Where this program is installed. Once an upgrade has replaced the file, Linux calls the running one
+/// "<path> (deleted)" (through dpkg, maybe "<path>.dpkg-tmp"): the new program is at the path itself.
+pub fn program_path() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(installed_path)
+}
+
+fn installed_path(running: PathBuf) -> PathBuf {
+    let Some(name) = running.to_str() else { return running };
+    let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+    PathBuf::from(name.strip_suffix(".dpkg-tmp").unwrap_or(name))
+}
+
+/// Whether the file at `path` is another one than `running` (not merely missing, as after a removal).
+fn replaced(path: &Path, running: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    matches!((id(path), id(running)), (Some(new), Some(old)) if new != old)
+}
+
+/// How often the program file is looked at; how long the service must have been back before the upgrade counts as
+/// finished; and when to stop waiting for a service that doesn't come back.
+const LOOK: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_secs(5);
+const GIVE_UP: Duration = Duration::from_secs(60);
+
+/// What has been seen of an upgrade so far.
+#[derive(Default)]
+struct Upgrade {
+    looked: Option<Instant>,
+    replaced: Option<Instant>,
+    service_back: Option<Instant>,
+}
+
+impl Upgrade {
+    /// True once the new program has been in place long enough. The package stops the service before unpacking and
+    /// starts it when it has finished, so a service that answers again says the package is configured.
+    fn due(&mut self, now: Instant, replaced: impl FnOnce() -> bool, service_up: impl FnOnce() -> bool) -> bool {
+        if self.looked.is_some_and(|at| now.duration_since(at) < LOOK) {
+            return false;
+        }
+        self.looked = Some(now);
+        if !replaced() {
+            (self.replaced, self.service_back) = (None, None);
+            return false;
+        }
+        let since = *self.replaced.get_or_insert(now);
+        self.service_back = if service_up() { self.service_back.or(Some(now)) } else { None };
+        let due = self.service_back.is_some_and(|at| now.duration_since(at) >= SETTLE) || now.duration_since(since) >= GIVE_UP;
+        if due {
+            // Said once: if the restart fails, the next try waits as long again.
+            (self.replaced, self.service_back) = (None, None);
+        }
+        due
+    }
+}
+
+/// Whether an upgrade has put a new program where this one was, and has finished. Cheap enough to ask every frame.
+pub fn upgraded() -> bool {
+    static SEEN: Mutex<Upgrade> = Mutex::new(Upgrade { looked: None, replaced: None, service_back: None });
+    SEEN.lock().unwrap_or_else(|e| e.into_inner()).due(
+        Instant::now(),
+        || program_path().is_ok_and(|path| replaced(&path, Path::new("/proc/self/exe"))),
+        || std::os::unix::net::UnixStream::connect(crate::daemon::CLIENT_SOCKET).is_ok(),
+    )
+}
+
+static RESTART_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The next restart opens in the tray, for a window that was hidden there.
+pub fn stay_hidden_on_restart() {
+    RESTART_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Asks for a restart, which [`finish_restart`] carries out after the window closes. A copy started alongside would
 /// be killed with this process when it runs as a systemd unit.
 pub fn restart_app() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = program_path().map_err(|e| e.to_string())?;
     if !exe.exists() {
         return Err("Couldn't restart: the program file has been moved or replaced".into());
     }
@@ -95,7 +169,12 @@ fn take_restart() -> Option<PathBuf> {
 pub fn finish_restart() {
     if let Some(exe) = take_restart() {
         // `exec` only returns when it failed.
-        let error = std::os::unix::process::CommandExt::exec(std::process::Command::new(exe).arg("--elevated"));
+        let mut command = std::process::Command::new(exe);
+        command.arg("--elevated");
+        if RESTART_HIDDEN.load(std::sync::atomic::Ordering::Relaxed) {
+            command.arg("--hidden");
+        }
+        let error = std::os::unix::process::CommandExt::exec(&mut command);
         eprintln!("Couldn't restart: {error}");
     }
 }
@@ -156,6 +235,39 @@ mod tests {
         run_stop_cleanup();
         assert_eq!(RAN.load(Ordering::SeqCst), 10);
         *ON_STOP.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn a_replaced_program_is_found_at_its_installed_path() {
+        for running in ["/usr/bin/rustwarden", "/usr/bin/rustwarden (deleted)", "/usr/bin/rustwarden.dpkg-tmp (deleted)"] {
+            assert_eq!(installed_path(running.into()), PathBuf::from("/usr/bin/rustwarden"), "{running}");
+        }
+        let dir = std::env::temp_dir().join(format!("rw-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        std::fs::write(&old, "1").unwrap();
+        std::fs::write(&new, "2").unwrap();
+        assert!(replaced(&new, &old));
+        assert!(!replaced(&old, &old));
+        assert!(!replaced(&dir.join("removed"), &old), "an uninstall is no upgrade");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_upgrade_is_acted_on_once_the_service_is_back() {
+        let (mut u, start) = (Upgrade::default(), Instant::now());
+        let at = |s| start + Duration::from_secs(s);
+        assert!(!u.due(at(0), || false, || true));
+        assert!(!u.due(at(2), || true, || false), "unpacked, the service stopped");
+        assert!(!u.due(at(10), || true, || true), "just back");
+        assert!(!u.due(at(11), || unreachable!("looked a second ago"), || true));
+        assert!(u.due(at(15), || true, || true));
+        assert!(!u.due(at(17), || true, || true), "said once");
+        // A service that stays away doesn't hold it up for good.
+        let mut u = Upgrade::default();
+        assert!(!u.due(at(0), || true, || false));
+        assert!(!u.due(at(59), || true, || false));
+        assert!(u.due(at(61), || true, || false));
     }
 
     #[test]

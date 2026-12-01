@@ -29,7 +29,8 @@ pub fn run(config: &str, dir: Option<&Path>) -> Result<Output, String> {
     if let Some(d) = dir {
         cmd.current_dir(d);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("couldn't run curl ({e})"))?;
+    // Spawned as RustWarden's own helper, so the firewall lets it out when asked to ("Let RustWarden's own downloads through").
+    let mut child = crate::sys::etw::spawn_own(&mut cmd).map_err(|e| format!("couldn't run curl ({e})"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(config.as_bytes());
     }

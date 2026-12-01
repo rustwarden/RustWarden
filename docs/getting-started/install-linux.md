@@ -46,7 +46,12 @@ sudo systemctl stop rustwarden
 
 ## Updating
 
-When a new version is available, RustWarden downloads the package, checks its signature and asks for your password to install it.
+RustWarden checks for a new version when it starts and every few hours, and **RustWarden menu > Check for updates** checks straight away. When you accept an update, it downloads the package, checks its signature, asks for your password to install it and then restarts itself. See [Updates](../maintenance.md#updates).
+
+You can also install a newer `.deb` yourself with the command under [Installing](#installing). A running RustWarden restarts itself once that has finished.
+
+!!! note "Upgrading from 2.0.0 or 2.0.1"
+    Those versions don't check for updates on Linux. Install the newer package with the command above, then **Exit** RustWarden from its tray icon and open it again. Later updates happen from inside RustWarden.
 
 ## What is different from Windows
 

@@ -15,6 +15,11 @@ The VM's development install was set aside (`~/rustwarden-old-test-data`). Both 
 audit fixed the Team Cymru TXT lookup, P2P guard and VPN program names (`live/apps.rs::named_in`) and the helpers' firewall
 exception paths (`live/lease.rs`). **Compare program names through `named_in`, not against `.exe` names.**
 
+**2.0.2:** Linux now checks for updates like Windows (2.0.0 and 2.0.1 never did, whatever their notes said) and restarts
+itself after an update or a hand upgrade (`sys/linux/base.rs::upgraded`; checked live with a demo copy). Restart failed after
+an upgrade because `current_exe()` ends in " (deleted)": use `sys::program_path()` on Linux. The in-app install through
+`pkexec` is still untried: it needs a release newer than the installed one.
+
 The user asked the Ubuntu VM session to finish the whole port, **feature parity first** ("as much as we can"), then packaging.
 Other sessions: check with the user before working on this list, and pull before pushing. Where later sections disagree with this one,
 this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_64-pc-windows-gnu` pass.

@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const NOT_YET: &str = "Installing the background service isn't supported on Linux yet (the .deb package will do it)";
 
-pub static MOVED_TO: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 pub static SHOW: AtomicBool = AtomicBool::new(false);
 pub const STOP_ASK_MS: u32 = 300_000;
 pub static STOP_ASK: AtomicBool = AtomicBool::new(false);
@@ -105,10 +104,6 @@ pub fn prepare_debug() -> Option<String> {
 }
 
 pub fn run_service(_hidden: bool) -> bool {
-    false
-}
-
-pub fn stop_start_service() -> bool {
     false
 }
 

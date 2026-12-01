@@ -2,12 +2,12 @@
 
 ## Updates
 
-On Linux, RustWarden downloads the new package, checks its signature and asks for your password to install it.
-
 RustWarden checks for a new version when it starts and every few hours. If the check fails, it quietly does nothing. **RustWarden menu > Check for updates** checks straight away.
 
 - Releases are read from the [GitHub releases](https://github.com/rustwarden/RustWarden/releases) of this project.
 - Each download is checked against its **signed SHA-256 checksum** before it's installed.
+- RustWarden restarts by itself once the update is installed.
+- On **Linux**, the new `.deb` package is downloaded and checked, then you're asked for an administrator's password to install it. If you upgrade the package yourself (for example with `apt`) while RustWarden is running, it restarts itself a few seconds after the upgrade has finished. A window hidden in the tray stays hidden.
 
 **Settings > Other > Updates > Update channel**:
 
