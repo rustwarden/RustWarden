@@ -263,7 +263,8 @@ impl Backend for LiveBackend {
     fn capabilities(&self) -> Capabilities {
         let st = self.shared.state();
         let readable = st.fw.readable;
-        let elevated = self.shared.elevated;
+        // On Linux the window isn't root; what counts is that the service which is answers it.
+        let elevated = self.shared.elevated || crate::sys::has_admin_rights();
         let filter = self.shared.can_filter() && readable;
         Capabilities { live: true, elevated, per_app_traffic: st.etw, firewall_write: filter, firewall_modes: [true, filter, filter], scanner: true, geo_db: lock(&self.geo).available() }
     }

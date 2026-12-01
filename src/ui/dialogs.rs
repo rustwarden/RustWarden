@@ -1339,7 +1339,7 @@ fn alert_settings(ui: &mut Ui, s: &mut Settings, apps: &[QuotaApp], out: &mut Ou
             c.row(label, hint, |ui| {
                 crate::widgets::small_toggle(ui, &mut s.event_log);
             });
-            c.enable(crate::sys::is_elevated());
+            c.enable(crate::sys::has_admin_rights());
             c.row("Behaviour baseline", "Learns each program's usual countries, networks, hours and daily volume, and alerts when it steps outside them. Needs administrator.", |ui| {
                 crate::widgets::small_toggle(ui, &mut s.baseline);
             });

@@ -22,6 +22,12 @@ pub fn is_elevated() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
+/// Whether RustWarden may do administrator work: it runs as root, or its service (which does that work as root) answers
+/// this user. The window never runs as root here, so asking `is_elevated` alone would say no to everyone.
+pub fn has_admin_rights() -> bool {
+    is_elevated() || super::firewall::available()
+}
+
 /// Nothing to do: Windows-only mitigation.
 pub fn redirection_guard() {}
 

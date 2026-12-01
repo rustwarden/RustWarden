@@ -74,6 +74,11 @@ pub fn open_url(url: &str) {
     unsafe { ShellExecuteW(None, w!("open"), PCWSTR(url.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
 }
 
+/// Whether RustWarden may do administrator work: here, whether this process is elevated.
+pub fn has_admin_rights() -> bool {
+    is_elevated()
+}
+
 /// Starts a new elevated copy of this program (UAC prompt). The caller then closes the window.
 pub fn restart_elevated() -> Result<(), String> {
     if !is_elevated() && autostart::run_service(hidden_start()) {

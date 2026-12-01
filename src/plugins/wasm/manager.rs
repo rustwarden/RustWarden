@@ -780,16 +780,64 @@ pub fn page(ui: &mut egui::Ui, id: &str, key: &str, backend: Option<Arc<dyn crat
     }
 }
 
+/// Whether a plugin id is safe to use as a file name in the plugin folder.
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id != "." && !id.contains("..") && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Copies a `.wasm` file into the plugin folder, if it loads as a plugin. Needs write access to the folder: this is what
+/// an elevated run does itself and what the Linux daemon does for the window.
+pub fn install_file(src: &Path) -> Result<(), String> {
+    let found = inspect(src)?;
+    if !safe_id(&found.manifest.id) {
+        return Err("the plugin's id isn't a usable file name".into());
+    }
+    let dir = plugin_dir();
+    let need_admin = |e: std::io::Error| format!("couldn't write to {}: {e}. Installing a plugin needs administrator rights.", dir.display());
+    std::fs::create_dir_all(&dir).map_err(need_admin)?;
+    // The copy is checked, not the original, which the user could swap between the check and the copy.
+    let tmp = dir.join(format!(".{}.tmp", found.manifest.id));
+    std::fs::copy(src, &tmp).map_err(need_admin)?;
+    // Readable by the window, which scans the folder as the user, whatever mode the source file had.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).map_err(need_admin)?;
+    }
+    let checked = inspect(&tmp);
+    if let Err(e) = checked.as_ref().map_err(|e| e.clone()).and_then(|f| if f.manifest.id == found.manifest.id { Ok(()) } else { Err("the file changed while it was copied".to_owned()) }) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, dir.join(format!("{}.wasm", found.manifest.id))).map_err(need_admin)
+}
+
+/// Deletes one plugin file from the plugin folder.
+pub fn remove_file(path: &Path) -> Result<(), String> {
+    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| n.ends_with(".wasm")).ok_or("not a plugin file")?;
+    let file = plugin_dir().join(name);
+    std::fs::remove_file(&file).map_err(|e| format!("couldn't delete {}: {e}. Removing a plugin needs administrator rights.", file.display()))
+}
+
+/// Installs or removes a plugin file: directly when this process can write the folder, else through the Linux daemon,
+/// which runs as root (the window runs as the user, so it can't write `/var/lib/rustwarden`).
+fn change_folder(method: &str, path: &Path) -> Result<(), String> {
+    #[cfg(not(windows))]
+    if !crate::sys::is_elevated() {
+        let params = serde_json::json!({ "path": path.to_string_lossy() });
+        return crate::daemon::request(Path::new(crate::daemon::CLIENT_SOCKET), method, params)
+            .map(|_| ())
+            .map_err(|e| format!("RustWarden's service didn't do it: {e}. It needs to be running, and you need to be an administrator."));
+    }
+    if method == "plugin.install" { install_file(path) } else { remove_file(path) }
+}
+
 /// Copies a `.wasm` file into the plugin folder (it must load as a plugin). Needs administrator rights.
 pub fn install(src: &str) {
     let src = PathBuf::from(src.trim().trim_matches('"'));
     std::thread::spawn(move || {
-        let result = inspect(&src).and_then(|f| {
-            let dir = plugin_dir();
-            let need_admin = |e: std::io::Error| format!("couldn't write to {}: {e}. Installing a plugin needs administrator rights.", dir.display());
-            std::fs::create_dir_all(&dir).map_err(need_admin)?;
-            std::fs::copy(&src, dir.join(format!("{}.wasm", f.manifest.id))).map(|_| ()).map_err(need_admin)
-        });
+        // Checked here first so a wrong file is named at once; the folder's owner checks again before it copies.
+        let result = inspect(&src).and_then(|_| change_folder("plugin.install", &src));
         st().message = match result {
             Ok(()) => "Installed. Review and approve it in the list, then press Save.".into(),
             Err(e) => e,
@@ -804,10 +852,7 @@ pub fn remove(path: PathBuf, id: Option<String>, data: bool) {
         st().active.remove(id);
     }
     std::thread::spawn(move || {
-        let mut message = match std::fs::remove_file(&path) {
-            Ok(()) => String::new(),
-            Err(e) => format!("couldn't delete {}: {e}. Removing a plugin needs administrator rights.", path.display()),
-        };
+        let mut message = change_folder("plugin.remove", &path).err().unwrap_or_default();
         if let (true, Some(id)) = (data, id) {
             wait_stopped(&id);
             let _ = std::fs::remove_file(saved_path(&id));
@@ -857,6 +902,18 @@ fn drop_tables(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_ids_are_file_names_or_nothing() {
+        assert!(safe_id("my-plugin_1.2"));
+        assert!(!safe_id("") && !safe_id("..") && !safe_id("a/b") && !safe_id("../x") && !safe_id("a\\b"));
+    }
+
+    #[test]
+    fn removing_names_only_a_wasm_file_in_the_plugin_folder() {
+        assert!(remove_file(Path::new("/home/x/notes.txt")).is_err());
+        assert!(remove_file(Path::new("/")).is_err());
+    }
 
     #[test]
     fn secrets_are_written_and_read_back() {

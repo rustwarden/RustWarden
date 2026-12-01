@@ -209,6 +209,11 @@ pub fn serve(listener: UnixListener, hub: Arc<Hub>, handler: Handler, allow: fn(
 pub fn handle(method: &str, _params: &Value) -> Result<Value, String> {
     match method {
         "ping" => Ok(json!({ "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION") })),
+        // The plugin folder is root's, so the window asks for changes to it. Only administrators get this far.
+        "plugin.install" | "plugin.remove" => {
+            let path = _params["path"].as_str().map(std::path::Path::new).ok_or("'path' is missing")?;
+            if method == "plugin.install" { crate::plugins::wasm::manager::install_file(path) } else { crate::plugins::wasm::manager::remove_file(path) }.map(|()| Value::Null)
+        }
         other => Err(format!("unknown request '{other}'")),
     }
 }
