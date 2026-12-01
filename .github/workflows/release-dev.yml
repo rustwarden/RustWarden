@@ -103,12 +103,12 @@ jobs:
           sh packaging/linux/build-deb.sh
           cp dist/rustwarden_*.deb RustWarden.deb
 
-      - name: Check the package installs
+      - name: Check the package installs and its service works
         run: |
           sudo apt-get install -y ./RustWarden.deb
-          sleep 3
-          systemctl is-active rustwarden || { journalctl -u rustwarden -n 40 --no-pager; exit 1; }
           dpkg -L rustwarden
+          sudo python3 -I packaging/linux/smoke.py
+          sudo apt-get remove -y rustwarden
 
       - uses: actions/upload-artifact@v4
         with:
