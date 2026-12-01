@@ -49,6 +49,10 @@ for method, params in [
     ("net.dns", {"resolver": None}),
 ]:
     ask(method, params)
+# As another user: the service then looks up who is asking, which it doesn't for root.
+knock = f"import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect({SOCKET!r}); print(s.makefile().readline())"
+answer = subprocess.run([sys.executable, "-I", "-c", knock], user=65534, group=65534, extra_groups=[], capture_output=True, text=True)
+check("others are refused", "not allowed" in answer.stdout, answer.stdout + answer.stderr)
 log = run("journalctl", "-u", "rustwarden", "--no-pager", "-o", "cat")
 print(log)
 check("started completely", not any(f in log for f in FAILURES))

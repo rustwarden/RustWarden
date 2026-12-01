@@ -20,7 +20,7 @@ The package adds:
 - **A GNOME extension** that places RustWarden's alerts and connection prompts in the bottom right corner. The package switches it on and offers to log you out, because GNOME only loads a new extension when you sign in. Until then, popups appear inside the window and as desktop notifications.
 - **AppArmor profiles** for the service and the window.
 
-Only administrators (the `sudo` group) and members of the `rustwarden` group may use the service. To let another account use it:
+Only administrators (the `sudo` group) and members of the `rustwarden` group may use the service. A change to who that is applies within 30 seconds. To let another account use it:
 
 ```bash
 sudo adduser USERNAME rustwarden

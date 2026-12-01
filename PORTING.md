@@ -20,6 +20,10 @@ itself after an update or a hand upgrade (`sys/linux/base.rs::upgraded`; checked
 an upgrade because `current_exe()` ends in " (deleted)": use `sys::program_path()` on Linux. The in-app install through
 `pkexec` is still untried: it needs a release newer than the installed one.
 
+**2.0.4:** a failed speed test shows the program's own error (it writes errors to stderr); the daemon reuses its
+administrator check for 30 s and its AppArmor profile allows the `userdb` sockets that check asks. The in-app update
+(2.0.2 to 2.0.3) was confirmed working by the user.
+
 **The 2.0.1 and 2.0.2 releases and tags were withdrawn** at the user's request; 2.0.3 carries their changes. Mentions of
 them here and in `changes.md` are history.
 

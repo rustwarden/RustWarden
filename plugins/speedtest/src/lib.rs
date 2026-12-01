@@ -118,6 +118,20 @@ impl Seen {
     }
 }
 
+/// Why the CLI gave no result. It writes its error lines to stderr, after its licence notice on the first run.
+fn why_no_result(stderr: &str) -> String {
+    let mut seen = Seen::default();
+    stderr.lines().for_each(|l| seen.feed(l, 0));
+    if let Some(error) = seen.error {
+        return error;
+    }
+    let after = stderr.rsplit_once("License acceptance recorded. Continuing.").map_or(stderr, |(_, after)| after);
+    match after.lines().map(str::trim).rfind(|l| !l.is_empty()) {
+        Some(last) => format!("{EXE} gave no result ({})", last.chars().take(160).collect::<String>()),
+        None => format!("{EXE} stopped without giving a result. Please run the test again."),
+    }
+}
+
 fn result_of(v: &Value, now: i64) -> SpeedResult {
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
     // The CLI reports bandwidth in bytes per second.
@@ -261,7 +275,7 @@ fn finish(outcome: Result<String, String>) {
                 Ok(()) => String::new(),
                 Err(e) => format!("The result couldn't be stored: {e}"),
             },
-            None => seen.error.unwrap_or_else(|| format!("{EXE} gave no result ({})", stderr.trim().chars().take(120).collect::<String>())),
+            None => seen.error.unwrap_or_else(|| why_no_result(&stderr)),
         },
     };
     with(|s| s.error = message);
@@ -434,6 +448,17 @@ mod tests {
             seen.feed(l, now);
         }
         seen.result.ok_or_else(|| seen.error.unwrap_or_else(|| format!("{EXE} gave no result ({})", output.trim().chars().take(120).collect::<String>())))
+    }
+
+    #[test]
+    fn the_reason_comes_from_after_the_licence_notice() {
+        let notice = "=====\n\n\tYou may only use this Speedtest software\n=====\n\nLicense acceptance recorded. Continuing.\n\n";
+        let error = r#"{"type":"log","timestamp":"2026-12-01T10:37:40Z","message":"Cannot read from socket","level":"error"}"#;
+        assert_eq!(why_no_result(&format!("{notice}{error}\n")), "Cannot read from socket");
+        assert!(why_no_result(&format!("{notice}something odd\n")).ends_with("gave no result (something odd)"));
+        for silent in [notice, ""] {
+            assert!(why_no_result(silent).contains("run the test again"), "{silent}");
+        }
     }
 
     #[test]

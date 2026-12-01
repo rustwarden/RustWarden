@@ -18,6 +18,7 @@ use crate::sys::nfqueue::Queue;
 use crate::sys::shaping::Limits;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -86,11 +87,38 @@ fn peer_uid(s: &UnixStream) -> Option<u32> {
     (rc == 0).then_some(cred.uid)
 }
 
+/// How long an answer about a user is reused. The window connects for every request, about once a second, and each
+/// look asks the system's user databases and the services behind them. Someone removed from the administrators is
+/// refused after at most this long.
+const ADMIN_FRESH: Duration = Duration::from_secs(30);
+
+/// When each user was last looked up, and whether they were an administrator.
+type Answers = Mutex<BTreeMap<u32, (Instant, bool)>>;
+
+/// The answer for `uid` from `known` while it is fresh, else from `look`.
+fn remembered(known: &Answers, uid: u32, now: Instant, look: impl FnOnce(u32) -> bool) -> bool {
+    let fresh = |at: Instant| now.saturating_duration_since(at) < ADMIN_FRESH;
+    if let Some(&(at, answer)) = known.lock().unwrap_or_else(|e| e.into_inner()).get(&uid)
+        && fresh(at)
+    {
+        return answer;
+    }
+    // Not locked while looking: a slow user database mustn't hold up other callers.
+    let answer = look(uid);
+    let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+    known.retain(|_, (at, _)| fresh(*at));
+    known.insert(uid, (now, answer));
+    answer
+}
+
 /// Whether this user may use the daemon: root, or a member of an administrator group.
 pub fn is_admin(uid: u32) -> bool {
-    if uid == 0 {
-        return true;
-    }
+    static KNOWN: Answers = Mutex::new(BTreeMap::new());
+    uid == 0 || remembered(&KNOWN, uid, Instant::now(), in_admin_group)
+}
+
+/// Asks the system's user databases whether this user is in an administrator group.
+fn in_admin_group(uid: u32) -> bool {
     // SAFETY: getpwuid_r/getgrouplist/getgrgid_r write into the buffers given, whose sizes are passed.
     unsafe {
         let mut pwd: libc::passwd = std::mem::zeroed();
@@ -565,5 +593,19 @@ mod tests {
         assert!(is_admin(0));
         // A uid that no account uses is never an administrator.
         assert!(!is_admin(4_000_000_000));
+    }
+
+    #[test]
+    fn an_answer_about_a_user_is_reused_only_while_fresh() {
+        let (known, start) = (Answers::default(), Instant::now());
+        assert!(remembered(&known, 1000, start, |_| true));
+        // Not looked up again, so a change isn't seen yet.
+        assert!(remembered(&known, 1000, start + ADMIN_FRESH - Duration::from_secs(1), |_| panic!("looked up again")));
+        // Another user gets their own answer.
+        assert!(!remembered(&known, 1001, start, |_| false));
+        assert!(!remembered(&known, 1001, start, |_| panic!("looked up again")));
+        // Once stale it is looked up again, and the other stale answer is forgotten.
+        assert!(!remembered(&known, 1000, start + ADMIN_FRESH, |_| false));
+        assert_eq!(known.lock().unwrap().keys().copied().collect::<Vec<_>>(), [1000]);
     }
 }

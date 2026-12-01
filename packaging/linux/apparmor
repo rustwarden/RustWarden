@@ -28,6 +28,8 @@ profile rustwarden-daemon flags=(attach_disconnected) {
   @{PROC}/** r,
   /sys/** r,
   /etc/{passwd,group,nsswitch.conf} r,
+  # Which groups a caller of the service is in can come from systemd's user database services (nss-systemd).
+  /run/systemd/userdb/{io.systemd.*,org.gnome.DisplayManager} w,
 
   signal (receive) set=(term, int, hup, kill),
   signal (send, receive) peer=rustwarden-daemon,
