@@ -198,7 +198,18 @@ pub static DRAW_CARDS: AtomicBool = AtomicBool::new(false);
 /// A popup card at `pos`: a window of its own on Windows.
 #[cfg(windows)]
 pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, pos: egui::Pos2, add: impl Fn(&mut Ui) + Send + Sync + 'static) {
-    ctx.show_viewport_deferred(id, window_builder(title, size, pos), move |ui, _class| add(ui));
+    ctx.show_viewport_deferred(id, window_builder(title, size, pos), move |ui, _class| {
+        add(ui);
+        wake_main(ui);
+    });
+}
+
+/// A click in a popup only leaves a note for the main window to act on, and the main window may be hidden in the tray or
+/// behind another program, where it isn't redrawn: so a press or release in a popup wakes it.
+fn wake_main(ui: &Ui) {
+    if ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released() || i.pointer.any_click() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. }))) {
+        ui.ctx().request_repaint_of(ViewportId::ROOT);
+    }
 }
 
 /// The title that tells the desktop where a popup window at `card` in `work` belongs: the nearest corner and the
@@ -268,6 +279,7 @@ pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, 
         ctx.show_viewport_deferred(id, window, move |ui, _class| {
             if arrived {
                 add(ui);
+                wake_main(ui);
             }
         });
         ctx.request_repaint_of(id);

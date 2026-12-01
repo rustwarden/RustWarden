@@ -144,6 +144,8 @@ export default class RustWardenPopups extends Extension {
             [window, window.connect('notify::title', place)],
             [window, window.connect('size-changed', place)],
             [window, window.connect('shown', place)],
+            // GNOME puts a new window at the top left of the screen before anything else; if that is where it lands, move it.
+            [window, window.connect('position-changed', place)],
             [window, window.connect('unmanaged', () => this._forget(window))],
         ];
         // GNOME places a new window itself; once it has drawn, ours is the last word.
@@ -171,8 +173,11 @@ export default class RustWardenPopups extends Extension {
         const monitor = global.display.get_primary_monitor();
         // The part of the screen that panels and docks leave free.
         const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(monitor);
-        const x = horizontal === 'R' ? area.x + area.width - frame.width - Number(side) : area.x + Number(side);
-        const y = vertical === 'B' ? area.y + area.height - frame.height - Number(edge) : area.y + Number(edge);
+        // Never off the screen, whatever the title says or whatever size the window has at the moment: a popup that
+        // can't be reached can't be answered or closed.
+        const clamp = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
+        const x = clamp(horizontal === 'R' ? area.x + area.width - frame.width - Number(side) : area.x + Number(side), area.x, area.x + area.width - frame.width);
+        const y = clamp(vertical === 'B' ? area.y + area.height - frame.height - Number(edge) : area.y + Number(edge), area.y, area.y + area.height - frame.height);
         window.make_above();
         window.stick();
         if (frame.x !== x || frame.y !== y)
