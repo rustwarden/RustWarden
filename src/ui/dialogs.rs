@@ -1597,6 +1597,26 @@ fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
             });
             });
 
+            if s.mode == Mode::Demo || crate::uninstall::offered() {
+                group(ui, "Uninstall", |c| {
+                    c.row("Uninstall RustWarden", "Removes RustWarden from this computer, after telling you exactly what will go.", |ui| {
+                        let id = egui::Id::NULL.with("uninstall_delete_data");
+                        let mut delete_data = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+                        if ui.button("Uninstall…").clicked() {
+                            *out = Outcome::Then(Confirm {
+                                title: "Uninstall RustWarden?".into(),
+                                body: crate::uninstall::warning(delete_data),
+                                yes: "Uninstall".into(),
+                                action: ConfirmAction::Uninstall { delete_data },
+                            });
+                        }
+                        if ui.checkbox(&mut delete_data, "Also delete my settings and history").changed() {
+                            ui.data_mut(|d| d.insert_temp(id, delete_data));
+                        }
+                    });
+                });
+            }
+
             group(ui, "Clean up", |c| {
                 c.row("Downloaded components", "RustWarden has no installer, so what it downloads stays on this PC until you remove it here: speedtest-cli, the GeoIP and ASN databases, the malicious IP and domain lists and the ThinkBroadband Quality Monitor sign-in.", |ui| {
                 if ui.button("Remove…").clicked() {

@@ -47,6 +47,7 @@ mod tlsprint;
 mod traffic_load;
 mod tray;
 mod ui;
+mod uninstall;
 mod update;
 mod util;
 mod verify_log;
@@ -129,6 +130,21 @@ fn main() -> eframe::Result {
         Some("--remove-all-rules") => std::process::exit(rescue::run()),
         // Checks the alert log's hash chain from a terminal (see verify_log.rs).
         Some("--verify-alert-log") => std::process::exit(verify_log::run()),
+        // Started by Settings > Uninstall RustWarden to delete the data folders after the window has closed.
+        #[cfg(windows)]
+        Some("--finish-uninstall") => std::process::exit(uninstall::finish()),
+        // Run as root through pkexec by the same button on Linux: removes the package.
+        #[cfg(not(windows))]
+        Some("--uninstall") => {
+            let done = uninstall::remove_package(std::env::args().any(|a| a == "--delete-data"));
+            std::process::exit(done.map_or_else(
+                |e| {
+                    eprintln!("{e}");
+                    1
+                },
+                |()| 0,
+            ))
+        }
         // The thinkbroadband browser helper: a small window of its own, not the app.
         Some("--tbb-browser") => std::process::exit(sys::webview::run(&std::env::args().skip(2).collect::<Vec<_>>())),
         // Started by the service (already elevated).

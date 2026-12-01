@@ -113,6 +113,10 @@ pub fn hidden_start() -> bool {
 /// No message box on Linux yet: the text goes to stderr.
 pub fn message(title: &str, text: &str) {
     eprintln!("{title}: {text}");
+    // A notification, which stays readable after this process has gone.
+    if !cfg!(test) {
+        let _ = std::process::Command::new("notify-send").args(["--app-name=RustWarden", "--icon=rustwarden", title, text]).stdin(std::process::Stdio::null()).status();
+    }
 }
 
 pub fn runas_self(_skip_running_check: bool) -> Result<(), String> {

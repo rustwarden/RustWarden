@@ -362,6 +362,10 @@ pub enum ConfirmAction {
     },
     /// Delete everything RustWarden downloaded and switch off the features that used it.
     CleanUp,
+    /// Settings > Other > Backup > Uninstall RustWarden.
+    Uninstall {
+        delete_data: bool,
+    },
     /// Send this one program's file (by app key) to VirusTotal.
     VirusTotalUpload {
         key: String,
@@ -1614,6 +1618,18 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                 })
             }),
             ConfirmAction::VirusTotalUpload { key } => self.backend.upload_virustotal(&key),
+            ConfirmAction::Uninstall { delete_data } => {
+                if self.settings.mode == Mode::Demo {
+                    self.notify("Demo mode: nothing was uninstalled.");
+                } else {
+                    self.run_bg(move |b| {
+                        let done = crate::uninstall::run(b, delete_data)?;
+                        crate::sys::message("RustWarden", &done);
+                        // At once: closing the usual way would save settings and history again.
+                        std::process::exit(0);
+                    });
+                }
+            }
             ConfirmAction::CleanUp => {
                 cleanup::disable(&mut self.settings);
                 if let Err(e) = self.settings.save() {

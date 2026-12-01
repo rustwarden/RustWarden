@@ -47,6 +47,17 @@ fn enable() {
     }
 }
 
+/// Takes the extension off the user's enabled ones, for uninstalling.
+pub fn disable() {
+    if let Some(mut items) = gsettings(&["get", SHELL, "enabled-extensions"]).map(|t| listed(&t))
+        && items.iter().any(|i| i == EXTENSION)
+    {
+        items.retain(|i| i != EXTENSION);
+        let _ = gsettings(&["set", SHELL, "enabled-extensions", &as_list(&items)]);
+    }
+    let _ = std::fs::remove_file(marker());
+}
+
 /// Asks whether to log out now. GNOME then asks to confirm, and lets programs with unsaved work object.
 fn offer_logout() {
     let text = "RustWarden is installed. Log out and back in to finish: GNOME can then show its alerts and connection prompts in the corner of the screen.\n\nSave your work first.";
