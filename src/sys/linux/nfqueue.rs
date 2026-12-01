@@ -187,16 +187,18 @@ impl Queue {
 
     /// Answers queued connections with `decide` (whether to let it go, and the mark to give it, 0 for none) until the
     /// socket fails. A packet that can't be read is let through.
-    pub fn run(self, mut decide: impl FnMut(&Packet) -> (bool, u32)) -> Result<(), String> {
-        self.answer(|body| match packet(body)? {
-            Ok(p) => Some((p.id, decide(&p))),
+    /// `decide` also gets the moment the packet was read from the kernel: whatever it learned about this machine after
+    /// that moment covers the packet's connection, which existed before its first packet was sent.
+    pub fn run(self, mut decide: impl FnMut(&Packet, std::time::Instant) -> (bool, u32)) -> Result<(), String> {
+        self.answer(|body, received| match packet(body)? {
+            Ok(p) => Some((p.id, decide(&p, received))),
             Err(id) => Some((id, (true, 0))),
         })
     }
 
     /// Like [`Queue::run`], deciding from each packet's bytes.
     pub fn run_payloads(self, mut allow: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
-        self.answer(|body| {
+        self.answer(|body, _| {
             let id = attrs(body).find(|a| a.0 == NFQA_PACKET_HDR).and_then(|a| a.1.get(..4)?.try_into().ok()).map(u32::from_be_bytes)?;
             let payload = attrs(body).find(|a| a.0 == NFQA_PAYLOAD).map_or(&[][..], |a| a.1);
             Some((id, (allow(payload), 0)))
@@ -204,7 +206,7 @@ impl Queue {
     }
 
     /// Gives each queued message the verdict `verdict_for` returns for it.
-    fn answer(mut self, mut verdict_for: impl FnMut(&[u8]) -> Option<(u32, (bool, u32))>) -> Result<(), String> {
+    fn answer(mut self, mut verdict_for: impl FnMut(&[u8], std::time::Instant) -> Option<(u32, (bool, u32))>) -> Result<(), String> {
         loop {
             let n = match self.receive() {
                 Ok(n) => n,
@@ -212,6 +214,7 @@ impl Queue {
                 Err(e) if matches!(e.raw_os_error(), Some(libc::ENOBUFS | libc::EINTR)) => continue,
                 Err(e) => return Err(format!("stopped watching new connections ({e})")),
             };
+            let received = std::time::Instant::now();
             let mut at = 0;
             let mut verdicts = Vec::new();
             while at + 20 <= n {
@@ -220,7 +223,7 @@ impl Queue {
                     break;
                 }
                 if u16::from_ne_bytes(self.buf[at + 4..at + 6].try_into().unwrap_or_default()) == PACKET {
-                    verdicts.extend(verdict_for(&self.buf[at + 20..at + len]));
+                    verdicts.extend(verdict_for(&self.buf[at + 20..at + len], received));
                 }
                 at += (len + 3) & !3;
             }

@@ -218,6 +218,9 @@ pub fn handle(method: &str, _params: &Value) -> Result<Value, String> {
     }
 }
 
+/// How long a list of every socket's owner may answer for new connections.
+const SOCKETS_FRESH: Duration = Duration::from_millis(500);
+
 /// Requests that change the rules.
 const FIREWALL_CHANGES: &[&str] = &["fw.add", "fw.remove", "fw.enable", "fw.restore", "fw.adopt", "fw.set_default"];
 
@@ -292,9 +295,28 @@ impl Firewall {
 
     /// Gives every queued connection its verdict, reporting the refused outgoing ones. Ends only on failure.
     fn watch(&self, queue: Queue, hub: &Hub) -> Result<(), String> {
-        queue.run(|p| {
-            // Read afresh each time: a stale list could name the program that had the port before.
-            let pid = if matches!(p.proto, conntrack::TCP | conntrack::UDP) { conntrack::Owners::read().pid(p.proto, p.local, p.remote) } else { 0 };
+        // Reading every process's sockets is slow (tens of milliseconds), and a page opens dozens of connections at once, each
+        // held until it has its verdict: reading for every one made pages load in pieces. One read serves a whole burst.
+        let mut sockets: Option<(Instant, conntrack::Owners)> = None;
+        queue.run(|p, received| {
+            let pid = if matches!(p.proto, conntrack::TCP | conntrack::UDP) {
+                let known = sockets.as_ref().filter(|(at, _)| at.elapsed() < SOCKETS_FRESH).map(|(at, o)| (*at, o.pid(p.proto, p.local, p.remote)));
+                match known {
+                    // Found; or not found in a list read after the packet arrived, whose socket therefore wasn't there.
+                    Some((_, pid)) if pid != 0 => pid,
+                    Some((at, _)) if at >= received => 0,
+                    // Not found in an older list: the socket may be newer than it, and a stale list could also name the
+                    // program that had the port before, so a miss reads afresh.
+                    _ => {
+                        let read = conntrack::Owners::read();
+                        let pid = read.pid(p.proto, p.local, p.remote);
+                        sockets = Some((Instant::now(), read));
+                        pid
+                    }
+                }
+            } else {
+                0
+            };
             let program = if pid == 0 { None } else { crate::sys::apps::pid_path(pid) };
             if let Some(path) = &program {
                 conntrack::remember(p.proto, p.local, p.remote, pid, path);
