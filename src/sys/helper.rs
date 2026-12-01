@@ -312,37 +312,10 @@ pub fn start(
                 return on_done(Err(format!("Can't run the program: {e}")));
             }
         };
-        let (stdout, mut stderr) = (child.stdout.take(), child.stderr.take());
-        // A program that runs until stopped (a tunnel) logs to stderr as it goes, so those lines are passed on too
-        // (and read while it runs, so the pipe never fills); otherwise stderr is only read at the end.
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        // A program that runs until stopped (a tunnel) logs to stderr as it goes.
         let stream_err = timeout.is_zero();
-        let on_line = Arc::new(on_line);
-        let reader = std::thread::spawn(move || {
-            let err_lines = stderr.take().filter(|_| stream_err).map(|e| {
-                let on_line = on_line.clone();
-                std::thread::spawn(move || {
-                    let mut tail = std::collections::VecDeque::new();
-                    for line in std::io::BufReader::new(e).lines().map_while(Result::ok) {
-                        on_line(line.clone());
-                        if tail.len() == 20 {
-                            tail.pop_front();
-                        }
-                        tail.push_back(line);
-                    }
-                    Vec::from(tail).join("\n")
-                })
-            });
-            if let Some(o) = stdout {
-                for line in std::io::BufReader::new(o).lines().map_while(Result::ok) {
-                    on_line(line);
-                }
-            }
-            let mut rest = String::new();
-            if let Some(e) = &mut stderr {
-                let _ = e.read_to_string(&mut rest);
-            }
-            err_lines.map_or(rest, |t| t.join().unwrap_or_default())
-        });
+        let reader = std::thread::spawn(move || read_output(stdout, stderr, stream_err, Arc::new(on_line)));
         let started = Instant::now();
         let end = loop {
             match child.try_wait() {
@@ -368,9 +341,80 @@ pub fn start(
     Ok(())
 }
 
+/// Passes each line of `stdout` to `on_line` and returns what came on `stderr` at the end. With `stream_err`, the
+/// stderr lines are passed on as they come too (and only the last of them returned).
+///
+/// Both pipes stay open until the program has finished with them: on Linux, writing to a closed one kills it (SIGPIPE),
+/// which is how the speed test died at its first message, without a word.
+fn read_output(stdout: Option<impl Read>, mut stderr: Option<impl Read + Send + 'static>, stream_err: bool, on_line: Arc<impl Fn(String) + Send + Sync + 'static>) -> String {
+    // Read while it runs, so the pipe never fills.
+    let err_lines = stderr.take_if(|_| stream_err).map(|e| {
+        let on_line = on_line.clone();
+        std::thread::spawn(move || {
+            let mut tail = std::collections::VecDeque::new();
+            for line in std::io::BufReader::new(e).lines().map_while(Result::ok) {
+                on_line(line.clone());
+                if tail.len() == 20 {
+                    tail.pop_front();
+                }
+                tail.push_back(line);
+            }
+            Vec::from(tail).join("\n")
+        })
+    });
+    if let Some(o) = stdout {
+        for line in std::io::BufReader::new(o).lines().map_while(Result::ok) {
+            on_line(line);
+        }
+    }
+    let mut rest = String::new();
+    if let Some(e) = &mut stderr {
+        let _ = e.read_to_string(&mut rest);
+    }
+    err_lines.map_or(rest, |t| t.join().unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_program_that_writes_to_stderr_first_still_runs_to_the_end() {
+        for stream_err in [false, true] {
+            let mut child = Command::new("sh").args(["-c", "echo licence >&2; sleep 0.3; echo again >&2; echo result"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let seen = lines.clone();
+            let rest = read_output(child.stdout.take(), child.stderr.take(), stream_err, Arc::new(move |l| seen.lock().unwrap().push(l)));
+            assert!(child.wait().unwrap().success(), "killed by a closed pipe (stream_err {stream_err})");
+            assert_eq!(rest, "licence\nagain".to_owned() + if stream_err { "" } else { "\n" });
+            assert!(lines.lock().unwrap().contains(&"result".to_owned()));
+        }
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    #[ignore = "runs the speed test program named in RW_SPEEDTEST, which uses the network"]
+    fn live_speed_test_output() {
+        let home = std::env::temp_dir().join(format!("rw-speedtest-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        // An empty home: the program then writes its licence notice to stderr first.
+        let mut child = Command::new(std::env::var("RW_SPEEDTEST").unwrap())
+            .args(["--accept-license", "--accept-gdpr", "-f", "jsonl"])
+            .env("HOME", &home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let seen = lines.clone();
+        let rest = read_output(child.stdout.take(), child.stderr.take(), false, Arc::new(move |l| seen.lock().unwrap().push(l)));
+        let status = child.wait().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(status.success(), "{status}: {rest}");
+        assert!(lines.lock().unwrap().iter().any(|l| l.starts_with(r#"{"type":"result""#)));
+    }
 
     #[test]
     fn only_the_home_folder_can_be_set() {

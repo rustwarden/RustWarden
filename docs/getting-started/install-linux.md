@@ -50,8 +50,8 @@ RustWarden checks for a new version when it starts and every few hours, and **Ru
 
 You can also install a newer `.deb` yourself with the command under [Installing](#installing). A running RustWarden restarts itself once that has finished.
 
-!!! note "Upgrading from 2.0.0 or 2.0.1"
-    Those versions don't check for updates on Linux. Install the newer package with the command above, then **Exit** RustWarden from its tray icon and open it again. Later updates happen from inside RustWarden.
+!!! note "Upgrading from 2.0.0"
+    That version doesn't check for updates on Linux. Install the newer package with the command above, then **Exit** RustWarden from its tray icon and open it again. Later updates happen from inside RustWarden.
 
 ## What is different from Windows
 

@@ -20,6 +20,12 @@ itself after an update or a hand upgrade (`sys/linux/base.rs::upgraded`; checked
 an upgrade because `current_exe()` ends in " (deleted)": use `sys::program_path()` on Linux. The in-app install through
 `pkexec` is still untried: it needs a release newer than the installed one.
 
+**The 2.0.1 and 2.0.2 releases and tags were withdrawn** at the user's request; 2.0.3 carries their changes. Mentions of
+them here and in `changes.md` are history.
+
+**2.0.3:** the speed test died at its first message: `sys/helper.rs` dropped the stderr pipe of programs with a time limit,
+and on Linux writing to it then raises SIGPIPE. **Keep a helper's pipes open until it has finished.**
+
 The user asked the Ubuntu VM session to finish the whole port, **feature parity first** ("as much as we can"), then packaging.
 Other sessions: check with the user before working on this list, and pull before pushing. Where later sections disagree with this one,
 this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_64-pc-windows-gnu` pass.
