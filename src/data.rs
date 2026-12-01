@@ -380,6 +380,31 @@ pub fn prompt_for_label(mins: u32) -> String {
     }
 }
 
+/// Lengths for "Auto-allow new" in minutes; 0 is Off.
+pub const AUTO_ALLOW_FOR: [u32; 5] = [0, 5, 10, 15, 30];
+
+pub fn auto_allow_label(mins: u32) -> String {
+    if mins == 0 { "Off".into() } else { format!("{mins} minutes") }
+}
+
+/// "12 min left" for an auto-allow window ending at `until` (unix time), rounded up.
+#[cfg(test)]
+mod auto_allow_tests {
+    use super::*;
+
+    #[test]
+    fn labels_and_time_left() {
+        assert_eq!(auto_allow_label(0), "Off");
+        assert_eq!(auto_allow_label(10), "10 minutes");
+        assert_eq!(auto_allow_left(1000 + 61, 1000), "2 min left");
+        assert_eq!(auto_allow_left(1000, 2000), "0 min left");
+    }
+}
+
+pub fn auto_allow_left(until: i64, now: i64) -> String {
+    format!("{} min left", ((until - now).max(0) + 59) / 60)
+}
+
 /// One open TCP connection as the Live connections tab shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveConn {

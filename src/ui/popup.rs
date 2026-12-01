@@ -419,6 +419,16 @@ impl RustWarden {
                 }
                 continue;
             }
+            // "Auto-allow new": answered as Allow without a popup. The ping prompt is excluded, as allowing it opens pings for every program.
+            if self.auto_allow_active().is_some() && !ask.path.starts_with("icmp:") {
+                if ask.path.is_empty() {
+                    self.notify(&format!("Auto-allowed {}", ask.app));
+                } else {
+                    let (path, msg) = (ask.path.clone(), format!("Auto-allowed {}", ask.app));
+                    self.run_bg(move |b| b.answer_ask(&path, Answer::Allow { local: false }).map(|()| msg));
+                }
+                continue;
+            }
             self.popup_seq += 1;
             self.asks.push((self.popup_seq, ask));
         }

@@ -38,6 +38,7 @@ The full feature list. For an overview, see the [README](README.md).
 <img src="docs/screenshots/ask-to-connect.png" alt="Prompt" width="380" />
 
 - Every program with network access in one list: allow, block incoming, block outgoing, or Block All.
+- **Auto-allow new** (Prompt mode; Firewall tab Mode menu or tray menu) allows every program that asks for the first time, without a popup, for 5, 10, 15 or 30 minutes. Made for installers that download another installer. Open prompts, blocked programs and pings are unaffected; it is never saved across restarts.
 - **Prompt** mode prompts you the first time a program reaches out. **Prompt for** (Firewall tab Mode menu, or the tray menu's slide-out) limits how long it stays on: Always (default), 10 or 30 minutes, 1 or 2 hours. When time is up the previous mode returns; the allow and block rules from your answers stay.
 - A **ping** (ICMP) blocked by Prompt asks once, as "Ping (ICMP)": Windows sends pings from the kernel, so it can't say which program sent one, and allowing it lets every program ping. It adds two outbound ICMP rules (IPv4 and IPv6) that "Restore firewall defaults" removes. Blocking it does nothing, as pings are already stopped.
 - The row under the mouse on the Firewall tab stays put while the pointer is on it (new apps and re-sorting happen around it, and the table scrolls to compensate when rows appear above it), so a click never lands on a different app.

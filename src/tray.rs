@@ -4,7 +4,7 @@
 //! and wake the UI, which handles them in `RustWarden::poll_tray`.
 
 #[cfg(not(windows))]
-use crate::data::{FirewallMode, PROMPT_FOR, prompt_for_label};
+use crate::data::{AUTO_ALLOW_FOR, FirewallMode, PROMPT_FOR, auto_allow_label, prompt_for_label};
 #[cfg(not(windows))]
 use crate::settings::Theme;
 #[cfg(not(windows))]
@@ -88,6 +88,8 @@ pub struct MenuState {
     pub mode: Option<FirewallMode>,
     pub modes: [bool; 3],
     pub prompt_minutes: u32,
+    /// Whether "Auto-allow new" is running.
+    pub auto_allow: bool,
     pub snoozed: bool,
     pub live: bool,
     /// Whether "Block an app by clicking it" can be offered.
@@ -102,6 +104,7 @@ fn checked(s: &MenuState, act: TrayAct) -> bool {
         TrayAct::Mode(mode) => s.mode == Some(mode),
         TrayAct::Disable => s.mode.is_none(),
         TrayAct::PromptFor(minutes) => s.prompt_minutes == minutes,
+        TrayAct::AutoAllow(minutes) => minutes == 0 && !s.auto_allow,
         _ => false,
     }
 }
@@ -111,6 +114,8 @@ fn enabled(s: &MenuState, act: TrayAct) -> bool {
     match act {
         TrayAct::Snooze => s.live,
         TrayAct::PickApp => s.picker,
+        // Greyed outside Prompt: there is nothing to allow.
+        TrayAct::AutoAllow(_) => s.mode == Some(FirewallMode::AskToConnect),
         TrayAct::Mode(mode) => FirewallMode::ALL.iter().zip(s.modes).any(|(m, on)| *m == mode && on),
         _ => true,
     }
@@ -174,6 +179,11 @@ fn build_menu() -> (tray_icon::menu::Menu, Vec<(tray_icon::menu::MenuId, TrayAct
     let _ = menu.append(&prompt);
     for minutes in PROMPT_FOR {
         tick(Some(&prompt), &prompt_for_label(minutes), TrayAct::PromptFor(minutes));
+    }
+    let auto = Submenu::new("Auto-allow new", true);
+    let _ = menu.append(&auto);
+    for minutes in AUTO_ALLOW_FOR {
+        tick(Some(&auto), &auto_allow_label(minutes), TrayAct::AutoAllow(minutes));
     }
     let _ = menu.append(&PredefinedMenuItem::separator());
     for (label, act) in [("Restart", TrayAct::Restart), ("Exit", TrayAct::Exit)] {
@@ -276,7 +286,8 @@ mod menu_tests {
 
     #[test]
     fn the_menu_ticks_what_is_chosen_and_offers_what_can_be() {
-        let state = MenuState { theme: None, mode: Some(FirewallMode::AskToConnect), modes: [true, false, true], prompt_minutes: PROMPT_FOR[1], snoozed: false, live: false, picker: false };
+        let state =
+            MenuState { theme: None, mode: Some(FirewallMode::AskToConnect), modes: [true, false, true], prompt_minutes: PROMPT_FOR[1], auto_allow: false, snoozed: false, live: false, picker: false };
         assert!(!enabled(&state, TrayAct::PickApp) && enabled(&MenuState { picker: true, ..state.clone() }, TrayAct::PickApp));
         assert!(checked(&state, TrayAct::Mode(FirewallMode::AskToConnect)) && !checked(&state, TrayAct::Disable));
         assert!(checked(&state, TrayAct::Theme(None)) && !checked(&state, TrayAct::Theme(Some(Theme::Dark))));
@@ -284,5 +295,9 @@ mod menu_tests {
         let offered = FirewallMode::ALL.map(|m| enabled(&state, TrayAct::Mode(m)));
         assert_eq!(offered, [true, false, true]);
         assert!(!enabled(&state, TrayAct::Snooze) && enabled(&state, TrayAct::Exit));
+        // Auto-allow is offered in Prompt only, and its "Off" tick follows whether it is running.
+        assert!(enabled(&state, TrayAct::AutoAllow(10)) && checked(&state, TrayAct::AutoAllow(0)));
+        let off_prompt = MenuState { mode: Some(FirewallMode::ClickToBlock), auto_allow: true, ..state.clone() };
+        assert!(!enabled(&off_prompt, TrayAct::AutoAllow(10)) && !checked(&off_prompt, TrayAct::AutoAllow(0)));
     }
 }

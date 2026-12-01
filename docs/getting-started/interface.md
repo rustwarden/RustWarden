@@ -44,6 +44,7 @@ Closing the window hides RustWarden in the system tray, where it keeps running. 
 - **Block an app by clicking it**
 - **Snooze alerts**: pauses alert popups and notifications for one hour (click again to end it early)
 - **Firewall**: choose Manual Blocking, Prompt or Block All, or **Disable** the firewall
+- **Auto-allow new** (Prompt mode only): allow every new program without asking for 5, 10, 15 or 30 minutes
 - **Prompt for**: how long Prompt mode stays on (Always, 10 or 30 minutes, 1 or 2 hours)
 - **Restart service**
 - **Exit**

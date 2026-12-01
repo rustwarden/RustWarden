@@ -47,6 +47,8 @@ Prompt popups stay until you answer them and never take focus from what you're d
 
 **How long Prompt stays on.** **Prompt for** (Mode menu on the Firewall tab, or the tray menu) can be **Always** (the default), **10 or 30 minutes**, or **1 or 2 hours**. When the time is up, the previous mode comes back. The allow and block rules from your answers stay.
 
+**Auto-allow new.** For installers that fetch a second installer, which then fetches the app: choose **Auto-allow new** (Mode menu on the Firewall tab, or the tray menu) and pick **5, 10, 15 or 30 minutes**. Until the time is up, every program that asks for the first time is allowed without a popup, and a notice names each one. Prompts already on screen stay open, programs you already blocked stay blocked, and pings still ask. It is only offered while Prompt is on, ends early if you leave Prompt, and is never saved, so a restart always starts with it off. Pick **Off** to end it sooner. Works the same on Windows and Linux, in Live and Demo mode.
+
 **Pings.** A ping (ICMP) stopped by Prompt asks once, as "Ping (ICMP)". Windows sends pings from the kernel, so it can't say which program sent one, and allowing it lets **every** program ping. Allowing adds two outbound ICMP rules (IPv4 and IPv6), which **Restore firewall defaults** removes. Blocking does nothing extra, because pings are already stopped.
 
 **Keep Prompt blocking when RustWarden is closed** (**Settings > Firewall > Blocking**). New programs get no internet until you reopen RustWarden and answer. On the next start it asks about the programs it stopped. This switches on the Windows "Filtering Platform Connection" failure audit so blocked attempts are logged, and switches it off again when you turn the option off.

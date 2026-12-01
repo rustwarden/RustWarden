@@ -53,6 +53,7 @@ impl RustWarden {
         let current = self.protect.info.enabled.then_some(self.protect.info.mode);
         let mut picked: Option<Option<FirewallMode>> = None;
         let mut prompt_pick: Option<u32> = None;
+        let mut auto_pick: Option<u32> = None;
         row_in(ui, Rect::from_min_size(pos2(x + label_w + 12.0, row_y - 17.0), vec2(220.0, 34.0)), |ui| {
             // Applying a mode takes seconds (it reads and writes Windows Firewall), so say so while it runs.
             let applying = self.verdicts.lock().unwrap_or_else(|e| e.into_inner()).0 > self.quiet_jobs.load(std::sync::atomic::Ordering::SeqCst);
@@ -87,10 +88,29 @@ impl RustWarden {
                         ui.close();
                     }
                 }
+                // Only meaningful while Prompt is on, so it isn't shown otherwise.
+                if current == Some(FirewallMode::AskToConnect) {
+                    let auto_id = egui::Id::NULL.with("auto_allow_open");
+                    let auto_open = ui.data(|d| d.get_temp::<bool>(auto_id)).unwrap_or(false);
+                    let now = crate::clock::now_unix();
+                    let status = self.auto_allow_active().map_or("Off".to_owned(), |u| crate::data::auto_allow_left(u, now));
+                    if widgets::menu_row(ui, None, "Auto-allow new", &status, true, true).clicked() {
+                        ui.data_mut(|d| d.insert_temp(auto_id, !auto_open));
+                    }
+                    for m in crate::data::AUTO_ALLOW_FOR.into_iter().filter(|_| auto_open) {
+                        if widgets::check_item(ui, m == 0 && self.auto_allow_active().is_none(), &crate::data::auto_allow_label(m)).clicked() {
+                            auto_pick = Some(m);
+                            ui.close();
+                        }
+                    }
+                }
             });
         });
         if let Some(m) = prompt_pick {
             self.set_prompt_minutes(m);
+        }
+        if let Some(m) = auto_pick {
+            self.set_auto_allow(m);
         }
         match picked {
             Some(None) if current.is_some() => self.toggle_firewall(false),
@@ -941,12 +961,38 @@ Program rules are applied like clicking their chips on the Firewall tab. Destina
         let (timer, back) = prompt_step(self.prompt_seen, cur, self.prompt_timer, self.settings.prompt_minutes, crate::clock::now_unix());
         self.prompt_seen = Some(cur);
         self.prompt_timer = timer;
+        if let Some(until) = self.auto_allow_until
+            && (until <= crate::clock::now_unix() || cur != Some(FirewallMode::AskToConnect))
+        {
+            self.auto_allow_until = None;
+            self.notify("Auto-allow ended");
+        }
         if let Some(back) = back {
             self.notify(&format!("Prompt ended: back to {}", back.map_or("Disabled", FirewallMode::label)));
             match back {
                 Some(m) => self.run_bg(set_mode_and_enable(m, false)),
                 None => self.run_bg(|b| b.set_firewall_enabled(false).map(|()| String::new())),
             }
+        }
+    }
+
+    /// The end of the auto-allow window (unix time), if one is running.
+    pub(crate) fn auto_allow_active(&self) -> Option<i64> {
+        self.auto_allow_until.filter(|u| *u > crate::clock::now_unix())
+    }
+
+    /// Starts (or with 0 ends) "Auto-allow new": programs that ask for the first time in the next `mins` minutes are allowed without a popup.
+    /// Prompts already open stay open. Only offered while Prompt is on.
+    pub(crate) fn set_auto_allow(&mut self, mins: u32) {
+        if mins == 0 {
+            if self.auto_allow_until.take().is_some() {
+                self.notify("Auto-allow ended");
+            }
+        } else if self.protect.info.enabled && self.protect.info.mode == FirewallMode::AskToConnect {
+            self.auto_allow_until = Some(crate::clock::now_unix() + i64::from(mins) * 60);
+            self.notify(&format!("New programs are allowed automatically for {mins} minutes"));
+        } else {
+            self.notify("Auto-allow works while the firewall is in Prompt mode.");
         }
     }
 

@@ -2,7 +2,7 @@
 //! File menu, since a native Windows menu can't be styled or follow the UI scale.
 
 use crate::app::{Dialog, RustWarden};
-use crate::data::{FirewallMode, PROMPT_FOR, prompt_for_label};
+use crate::data::{AUTO_ALLOW_FOR, FirewallMode, PROMPT_FOR, auto_allow_label, auto_allow_left, prompt_for_label};
 use crate::icons::Icon;
 use crate::settings::Theme;
 use crate::theme;
@@ -23,6 +23,7 @@ pub struct TrayMenu {
     themes_open: bool,
     protect_open: bool,
     prompt_open: bool,
+    auto_open: bool,
     /// Talks to the menu window, which is a deferred viewport (an immediate one can't be drawn while the
     /// main window is hidden in the tray): `show_tray_menu` fills `snap`, the window fills `out`.
     shared: Arc<Mutex<Shared>>,
@@ -40,6 +41,9 @@ struct Snap {
     protect_open: bool,
     prompt_open: bool,
     prompt_mins: u32,
+    /// End of a running auto-allow (unix time).
+    auto_until: Option<i64>,
+    auto_open: bool,
     snoozed: bool,
     live: bool,
     /// The chosen theme; `None` is System.
@@ -55,13 +59,14 @@ struct Out {
     expand_themes: bool,
     expand_protect: bool,
     expand_prompt: bool,
+    expand_auto: bool,
     esc: bool,
     focused: bool,
 }
 
 impl TrayMenu {
     pub fn new(x: f32, y: f32) -> Self {
-        Self { at: (x, y), opened: Instant::now(), focused: false, themes_open: false, protect_open: false, prompt_open: false, shared: Arc::default() }
+        Self { at: (x, y), opened: Instant::now(), focused: false, themes_open: false, protect_open: false, prompt_open: false, auto_open: false, shared: Arc::default() }
     }
 }
 
@@ -103,6 +108,8 @@ pub(crate) enum TrayAct {
     Mode(FirewallMode),
     Disable,
     PromptFor(u32),
+    /// Minutes of "Auto-allow new"; 0 ends it.
+    AutoAllow(u32),
     /// Block an app by clicking its window.
     PickApp,
 }
@@ -113,6 +120,7 @@ impl RustWarden {
         if let Some(act) = self.tray_act.take() {
             self.apply_tray_act(ctx, act);
         }
+        let auto_until = self.auto_allow_active();
         let Some(menu) = &mut self.tray_menu else { return };
         let z = self.settings.text_scale;
 
@@ -133,6 +141,9 @@ impl RustWarden {
         if out.expand_prompt {
             menu.prompt_open = !menu.prompt_open;
         }
+        if out.expand_auto {
+            menu.auto_open = !menu.auto_open;
+        }
         menu.focused |= out.focused;
         // Closes when it loses focus (a click elsewhere), or if it never got focus at all.
         let lost = !out.focused && (menu.focused || menu.opened.elapsed() > Duration::from_secs(1));
@@ -148,13 +159,20 @@ impl RustWarden {
             protect_open: menu.protect_open,
             prompt_open: menu.prompt_open,
             prompt_mins: self.settings.prompt_minutes,
+            auto_until,
+            auto_open: menu.auto_open,
             snoozed: self.backend.alerts_snoozed(),
             live: self.caps.live,
             theme: self.settings.theme_choice(),
             fw_mode: self.protect.info.enabled.then_some(self.protect.info.mode),
             modes: FirewallMode::ALL.map(|m| self.caps.mode_enabled(m)),
         };
-        let rows = 10 + if snap.prompt_open { PROMPT_FOR.len() } else { 0 } + if snap.themes_open { 3 } else { 0 } + if snap.protect_open { FirewallMode::ALL.len() + 1 } else { 0 };
+        let in_prompt = snap.fw_mode == Some(FirewallMode::AskToConnect);
+        let rows = 10
+            + if in_prompt { 1 + if snap.auto_open { AUTO_ALLOW_FOR.len() } else { 0 } } else { 0 }
+            + if snap.prompt_open { PROMPT_FOR.len() } else { 0 }
+            + if snap.themes_open { 3 } else { 0 }
+            + if snap.protect_open { FirewallMode::ALL.len() + 1 } else { 0 };
         let size = vec2(WIDTH, MENU_ROW_H * rows as f32 + MENU_SEP_H * 3.0 + PAD * 2.0) * z;
         menu.shared.lock().unwrap_or_else(|e| e.into_inner()).snap = snap;
 
@@ -236,6 +254,19 @@ impl RustWarden {
                         }
                     }
                 }
+                // Only while Prompt is on: it has nothing to act on otherwise.
+                if snap.fw_mode == Some(FirewallMode::AskToConnect) {
+                    let status = snap.auto_until.map_or("Off".to_owned(), |u| auto_allow_left(u, crate::clock::now_unix()));
+                    out.expand_auto |= menu_row(ui, Some(Icon::Click), "Auto-allow new", &status, true, true).clicked();
+                    if snap.auto_open {
+                        for m in AUTO_ALLOW_FOR {
+                            let icon = (m == 0 && snap.auto_until.is_none()).then_some(Icon::Check);
+                            if menu_row(ui, icon, &auto_allow_label(m), "", false, true).clicked() {
+                                out.act = Some(TrayAct::AutoAllow(m));
+                            }
+                        }
+                    }
+                }
                 menu_sep(ui);
                 if menu_row(ui, Some(Icon::Restart), "Restart service", "", false, true).clicked() {
                     out.act = Some(TrayAct::Restart);
@@ -303,6 +334,7 @@ impl RustWarden {
                 }
             }
             TrayAct::PromptFor(m) => self.set_prompt_minutes(m),
+            TrayAct::AutoAllow(m) => self.set_auto_allow(m),
             TrayAct::PickApp => self.start_picker(ctx),
             TrayAct::Restart => {
                 self.restart_app(ctx);

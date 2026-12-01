@@ -535,6 +535,8 @@ pub struct RustWarden {
     pub(crate) picked: Arc<Mutex<Option<Picked>>>,
     /// A timed Prompt: when it ends (unix time) and the mode to go back to (`None` was Disabled).
     pub(crate) prompt_timer: Option<(i64, Option<FirewallMode>)>,
+    /// "Auto-allow new": until when (unix time) newly asked programs are allowed without a popup. Not saved: it never outlives the session.
+    pub(crate) auto_allow_until: Option<i64>,
     /// The mode seen at the last poll (`None` before the first), to notice Prompt being switched on.
     pub(crate) prompt_seen: Option<Option<FirewallMode>>,
     /// Set by Exit / restart so the next close request really quits instead of hiding to the tray.
@@ -817,6 +819,7 @@ impl RustWarden {
             picked: Arc::default(),
             prompt_timer: None,
             prompt_seen: None,
+            auto_allow_until: None,
             quitting: false,
             stop_asked: None,
             service: crate::sys::autostart::service_installed(),
@@ -1956,6 +1959,7 @@ impl eframe::App for RustWarden {
                 mode: self.protect.info.enabled.then_some(self.protect.info.mode),
                 modes: crate::data::FirewallMode::ALL.map(|m| self.caps.mode_enabled(m)),
                 prompt_minutes: self.settings.prompt_minutes,
+                auto_allow: self.auto_allow_active().is_some(),
                 snoozed: self.backend.alerts_snoozed(),
                 live: self.caps.live,
                 picker: crate::sys::picker::available(),
