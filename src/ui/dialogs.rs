@@ -217,7 +217,7 @@ impl RustWarden {
         let path = if std::fs::write(&beside, ABOUT_PNG).is_ok() {
             beside
         } else {
-            let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").map_err(|e| e.to_string())?).join("RustWarden");
+            let dir = crate::settings::data_dir();
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("wallpaper.png"), ABOUT_PNG).map_err(|e| e.to_string())?;
             dir.join("wallpaper.png")

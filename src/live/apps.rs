@@ -68,6 +68,15 @@ pub fn service_of_key(key: &str) -> &str {
 }
 
 /// Well-known VPN client executables whose own traffic is the encrypted copy of what the apps send.
+/// Whether the program at `path` is in `list`, whose names are Windows' own; elsewhere they carry no ".exe".
+pub fn named_in(path: &str, list: &[&str]) -> bool {
+    let n = file_name(path).to_lowercase();
+    list.iter().any(|e| *e == n || (!cfg!(windows) && e.strip_suffix(".exe") == Some(n.as_str())))
+}
+
+/// VPN clients whose Linux program is named differently.
+const LINUX_VPN_CLIENTS: &[&str] = &["nordvpnd", "openconnect", "openfortivpn", "vpnagentd", "wireguard-go", "charon-systemd"];
+
 const VPN_CLIENTS: &[&str] = &[
     "openvpn.exe",
     "openvpnserv.exe",
@@ -98,7 +107,7 @@ const VPN_CLIENTS: &[&str] = &[
 /// Whether `path` is a VPN client: in the built-in list or among the user's `extra` executable names.
 pub fn is_vpn_client(path: &str, extra: &[String]) -> bool {
     let n = file_name(path).to_lowercase();
-    VPN_CLIENTS.contains(&n.as_str()) || extra.iter().any(|e| file_name(e.trim()).eq_ignore_ascii_case(&n))
+    named_in(path, VPN_CLIENTS) || (!cfg!(windows) && LINUX_VPN_CLIENTS.contains(&n.as_str())) || extra.iter().any(|e| file_name(e.trim()).eq_ignore_ascii_case(&n))
 }
 
 pub fn icon_for(path: &str) -> AppIcon {

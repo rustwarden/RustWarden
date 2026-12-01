@@ -161,11 +161,25 @@ fn cymru_name(ip: IpAddr) -> String {
     }
 }
 
-/// The first string of a TXT record, asked of Windows in this process (no helper program that Block All would have to let out).
+/// The first `nameserver` a resolv.conf names (on Ubuntu, systemd-resolved on this machine).
+#[cfg(any(not(windows), test))]
+fn nameserver(resolv_conf: &str) -> Option<IpAddr> {
+    resolv_conf.lines().find_map(|l| l.strip_prefix("nameserver")?.trim().parse().ok())
+}
+
+/// The first string of a TXT record, asked of the system's resolver in this process (no helper program that Block All would have to let out).
 #[cfg(not(windows))]
-fn txt_lookup(_name: &str) -> Option<String> {
-    // TODO(linux): a small UDP TXT query to the system resolver; until then the lookup falls back to the web API.
-    None
+fn txt_lookup(name: &str) -> Option<String> {
+    let resolver = nameserver(&std::fs::read_to_string("/etc/resolv.conf").ok()?)?;
+    let socket = std::net::UdpSocket::bind(if resolver.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    // Connected, so only the resolver's own answers arrive.
+    socket.connect((resolver, 53)).ok()?;
+    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.subsec_nanos() as u16;
+    socket.send(&crate::netparse::txt_query(id, name)?).ok()?;
+    let mut answer = [0u8; 1500];
+    let n = socket.recv(&mut answer).ok()?;
+    crate::netparse::txt_answer(&answer[..n], id)
 }
 
 #[cfg(windows)]
@@ -290,6 +304,19 @@ mod tests {
         assert_eq!(cymru_name("8.8.4.0".parse().unwrap()), "0.4.8.8.origin.asn.cymru.com");
         let v6 = cymru_name("2001:db8::1".parse().unwrap());
         assert!(v6.starts_with("1.0.0.0.") && v6.ends_with("8.b.d.0.1.0.0.2.origin6.asn.cymru.com"), "{v6}");
+    }
+
+    #[test]
+    fn the_resolver_is_read_from_resolv_conf() {
+        assert_eq!(nameserver("# comment\noptions edns0\nnameserver 127.0.0.53\nnameserver 1.1.1.1\n"), Some("127.0.0.53".parse().unwrap()));
+        assert_eq!(nameserver("search lan\n"), None);
+    }
+
+    #[test]
+    #[ignore = "asks the real network"]
+    fn live_team_cymru_lookup() {
+        let found = cymru("8.8.8.8".parse().unwrap()).unwrap();
+        assert!(found.contains("15169"), "{found}");
     }
 
     #[test]

@@ -45,12 +45,17 @@ const CLIENTS: [&str; 16] = [
 /// Browsers are left alone: with encrypted DNS (DoH) their lookups are invisible, so every site they visit looks like an unnamed peer.
 const BROWSERS: [&str; 7] = ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "msedgewebview2.exe"];
 
+/// Linux programs of the same two kinds whose names aren't the Windows ones without ".exe".
+const LINUX_CLIENTS: [&str; 4] = ["qbittorrent-nox", "transmission-gtk", "deluge-gtk", "rtorrent"];
+const LINUX_BROWSERS: [&str; 5] = ["chromium", "chromium-browser", "firefox-bin", "vivaldi-bin", "webkitnetworkprocess"];
+
 /// How many unnamed peers flag this program, or `None` when it is never judged.
 pub fn need_for(key: &str) -> Option<usize> {
     let name = super::apps::file_name(key).to_lowercase();
-    if BROWSERS.contains(&name.as_str()) {
+    let linux = |list: &[&str]| !cfg!(windows) && list.contains(&name.as_str());
+    if super::apps::named_in(key, &BROWSERS) || linux(&LINUX_BROWSERS) {
         None
-    } else if CLIENTS.contains(&name.as_str()) {
+    } else if super::apps::named_in(key, &CLIENTS) || linux(&LINUX_CLIENTS) {
         Some(3)
     } else {
         Some(MIN_PEERS)
@@ -173,6 +178,19 @@ pub fn run(shared: Arc<Shared>, fw: Arc<FwController>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(windows))]
+    fn linux_programs_are_known_without_the_windows_ending() {
+        assert_eq!(need_for("/usr/bin/qbittorrent"), Some(3));
+        assert_eq!(need_for("/usr/bin/transmission-gtk"), Some(3));
+        assert_eq!(need_for("/snap/firefox/1/usr/lib/firefox/firefox"), None);
+        assert_eq!(need_for("/opt/google/chrome/chrome"), None);
+        assert!(super::super::apps::is_vpn_client("/usr/sbin/openvpn", &[]));
+        assert!(super::super::apps::is_vpn_client("/usr/sbin/tailscaled", &[]));
+        assert!(super::super::apps::is_vpn_client("/usr/bin/nordvpnd", &[]));
+        assert!(!super::super::apps::is_vpn_client("/usr/bin/curl", &[]));
+    }
 
     fn ip(n: u32) -> IpAddr {
         IpAddr::from(std::net::Ipv4Addr::from(0x0b00_0000 + n))

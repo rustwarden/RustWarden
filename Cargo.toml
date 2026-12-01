@@ -1,6 +1,6 @@
 ﻿[package]
 name = "rustwarden"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
 
 [workspace]
@@ -39,6 +39,7 @@ eframe = { version = "0.37.0", default-features = false, features = ["wayland", 
 libc = "0.2"
 gtk = "0.18"
 chacha20poly1305 = "0.10"
+flate2 = "1"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 
 # Window hiding on Wayland (see the RUSTWARDEN.md in each folder).

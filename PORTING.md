@@ -11,6 +11,10 @@ Read `AGENTS.md` too; it was updated for this port.
 The VM's development install was set aside (`~/rustwarden-old-test-data`). Both platforms have
 **Settings > Other > Backup > Uninstall RustWarden** (`src/uninstall.rs`; untried live on both).
 
+**2.0.1 hotfix** (first beta report): database downloads ran PowerShell on Linux. They now use `curl` (`live/geo.rs`); the same
+audit fixed the Team Cymru TXT lookup, P2P guard and VPN program names (`live/apps.rs::named_in`) and the helpers' firewall
+exception paths (`live/lease.rs`). **Compare program names through `named_in`, not against `.exe` names.**
+
 The user asked the Ubuntu VM session to finish the whole port, **feature parity first** ("as much as we can"), then packaging.
 Other sessions: check with the user before working on this list, and pull before pushing. Where later sections disagree with this one,
 this one is right. 559 tests pass; `cargo clippy` and `cargo check --target x86_64-pc-windows-gnu` pass.

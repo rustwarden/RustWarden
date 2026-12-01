@@ -61,13 +61,13 @@ pub fn asn_networks(path: &std::path::Path, asn: u32) -> Result<Vec<(IpAddr, u8)
 
 /// Downloads the free DB-IP "IP to Country Lite" or "IP to City Lite" (`edition` "country" or "city";
 /// CC BY 4.0, no account needed) to `dest`. Tries this month's release, then the two before. Blocking: run it off the UI thread.
-/// Uses PowerShell so the app needs no HTTP client of its own.
+/// Uses the system's own downloader (PowerShell on Windows, `curl` on Linux) so the app needs no HTTP client of its own.
 /// `progress` is kept at 0..=100 for a progress bar.
 pub fn download_dbip(dest: &std::path::Path, edition: &str, progress: &std::sync::atomic::AtomicU32) -> Result<(), String> {
     // Downloaded beside the real file and only swapped in once `verify` passes, so a bad file never replaces a good one.
     let part = dest.with_extension("mmdb.part");
-    // PowerShell runs with the user's normal rights (see `proc`), so a link planted in this folder gains nothing; this process then checks the file.
-    let r = download_script(&part, edition, progress).and_then(|()| verify(&part, edition));
+    // The downloader runs with the user's normal rights (see `proc`), so a link planted in this folder gains nothing; this process then checks the file.
+    let r = fetch(&part, edition, progress).and_then(|()| verify(&part, edition));
     match r {
         Ok(()) => std::fs::rename(&part, dest).map_err(|e| format!("can't save {}: {e}", dest.display())),
         Err(e) => {
@@ -91,7 +91,101 @@ pub fn verify(path: &std::path::Path, edition: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn download_script(dest: &std::path::Path, edition: &str, progress: &std::sync::atomic::AtomicU32) -> Result<(), String> {
+/// This month and the two before it, as DB-IP names its releases ("2026-12").
+#[cfg(any(not(windows), test))]
+fn release_months(unix_secs: u64) -> [String; 3] {
+    let (year, month, _) = crate::clock::civil_from_days((unix_secs / 86_400) as i64);
+    let now = year * 12 + i64::from(month) - 1;
+    [0, 1, 2].map(|back| format!("{}-{:02}", (now - back).div_euclid(12), (now - back).rem_euclid(12) + 1))
+}
+
+/// Downloads the newest release there is and unpacks it into `dest`.
+#[cfg(not(windows))]
+fn fetch(dest: &std::path::Path, edition: &str, progress: &std::sync::atomic::AtomicU32) -> Result<(), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    progress.store(0, Relaxed);
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut last = String::new();
+    for month in release_months(now) {
+        match fetch_release(&format!("https://download.db-ip.com/free/dbip-{edition}-lite-{month}.mmdb.gz"), dest, progress) {
+            Ok(()) => {
+                progress.store(100, Relaxed);
+                return Ok(());
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(format!("download failed: {last}"))
+}
+
+#[cfg(not(windows))]
+fn curl(args: &[&str], url: &str) -> Result<crate::sys::proc::Child, String> {
+    let mut cmd = crate::sys::tool("curl");
+    cmd.args(["-q", "-sS", "-f", "--proto", "=https", "--connect-timeout", "30"]).args(args).arg(url);
+    let pipes = crate::sys::proc::Pipes { stdin: false, stdout: true, stderr: true };
+    crate::sys::etw::spawn_user(&cmd, pipes, false).map_err(|e| format!("can't start curl: {e}"))
+}
+
+#[cfg(not(windows))]
+fn curl_error(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr).lines().find(|l| !l.trim().is_empty()).unwrap_or("curl failed").trim().to_owned()
+}
+
+/// One release: asks its size for the progress bar, then unpacks it as it arrives.
+#[cfg(not(windows))]
+fn fetch_release(url: &str, dest: &std::path::Path, progress: &std::sync::atomic::AtomicU32) -> Result<(), String> {
+    use std::io::Read;
+    let head = curl(&["-I", "--max-time", "60"], url)?.wait_with_output().map_err(|e| format!("can't run curl: {e}"))?;
+    if !head.status.success() {
+        return Err(curl_error(&head.stderr));
+    }
+    let size = String::from_utf8_lossy(&head.stdout).lines().filter_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<u64>().ok()).next_back().unwrap_or(0);
+    // Gives up on a transfer that has stalled for a minute, however long a slow one takes.
+    let mut child = curl(&["--speed-limit", "1", "--speed-time", "60"], url)?;
+    let body = child.stdout.take().ok_or("curl has no output")?;
+    let unpacked = std::fs::File::create(dest).and_then(|mut file| std::io::copy(&mut flate2::read::GzDecoder::new(Counted { inner: body, got: 0, size, progress }), &mut file));
+    // A failed write leaves curl with nobody reading; it must not be left running.
+    if unpacked.is_err() {
+        let _ = child.kill();
+    }
+    let mut error = Vec::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let _ = stderr.read_to_end(&mut error);
+    }
+    let status = child.wait().map_err(|e| format!("can't run curl: {e}"))?;
+    // curl's own complaint says more than "unexpected end of file".
+    if !status.success() && !error.is_empty() {
+        return Err(curl_error(&error));
+    }
+    unpacked.map(|_| ()).map_err(|e| format!("can't unpack the database: {e}"))
+}
+
+/// Counts the bytes read, as a share of `size`, into the progress bar. It stops at 99: unpacking isn't finished yet.
+#[cfg(not(windows))]
+struct Counted<'a, R> {
+    inner: R,
+    got: u64,
+    size: u64,
+    progress: &'a std::sync::atomic::AtomicU32,
+}
+
+#[cfg(not(windows))]
+impl<R: std::io::Read> std::io::Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.got += n as u64;
+        if let Some(share) = (self.got * 99).checked_div(self.size) {
+            self.progress.store(share.min(99) as u32, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(n)
+    }
+}
+
+#[cfg(windows)]
+fn fetch(dest: &std::path::Path, edition: &str, progress: &std::sync::atomic::AtomicU32) -> Result<(), String> {
     use std::io::BufRead;
     const SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -314,6 +408,25 @@ impl Geo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn releases_are_tried_newest_first_across_a_new_year() {
+        // 2027-01-15.
+        assert_eq!(super::release_months(1_800_000_000), ["2027-01", "2026-12", "2026-11"]);
+    }
+
+    #[test]
+    #[ignore = "downloads from db-ip.com"]
+    fn live_download() {
+        let dir = std::env::temp_dir().join(format!("rw-geo-{}", std::process::id()));
+        for edition in ["country", "asn", "city"] {
+            let (dest, progress) = (dir.join(format!("{edition}.mmdb")), std::sync::atomic::AtomicU32::new(0));
+            super::download_dbip(&dest, edition, &progress).unwrap();
+            assert_eq!(progress.load(std::sync::atomic::Ordering::Relaxed), 100);
+            println!("{edition}: {} bytes", std::fs::metadata(&dest).unwrap().len());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn verify_refuses_a_file_that_is_not_a_database() {
         let path = std::env::temp_dir().join("rustwarden-not-a-db.mmdb");

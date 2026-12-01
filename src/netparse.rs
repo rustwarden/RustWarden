@@ -112,9 +112,63 @@ pub fn dns(d: &[u8]) -> Option<DnsMessage> {
     Some(DnsMessage { response: flags & 0x8000 != 0, rcode: (flags & 15) as u8, question: (name.to_ascii_lowercase(), qtype), ips })
 }
 
+/// A query for the TXT records of `name`, to send over UDP; `None` for a name DNS can't carry.
+#[cfg(any(not(windows), test))]
+pub fn txt_query(id: u16, name: &str) -> Option<Vec<u8>> {
+    let mut q = id.to_be_bytes().to_vec();
+    q.extend([1, 0, 0, 1, 0, 0, 0, 0, 0, 0]); // recursion wanted, one question
+    for label in name.split('.') {
+        let len = u8::try_from(label.len()).ok().filter(|n| (1..=63).contains(n))?;
+        q.push(len);
+        q.extend(label.as_bytes());
+    }
+    q.extend([0, 0, 16, 0, 1]); // TXT, internet
+    Some(q)
+}
+
+/// The first string of the first TXT record in the answer to query `id`.
+#[cfg(any(not(windows), test))]
+pub fn txt_answer(d: &[u8], id: u16) -> Option<String> {
+    if d.len() < 12 || u16_at(d, 0)? != usize::from(id) || u16_at(d, 2)? & 0x800f != 0x8000 {
+        return None;
+    }
+    let (qd, an) = (u16_at(d, 4)?, u16_at(d, 6)?);
+    let mut at = 12;
+    for _ in 0..qd.min(4) {
+        at = name_at(d, at)?.1 + 4;
+    }
+    for _ in 0..an.min(64) {
+        let next = name_at(d, at)?.1;
+        let (rtype, rdlen) = (u16_at(d, next)?, u16_at(d, next + 8)?);
+        let data = d.get(next + 10..next + 10 + rdlen)?;
+        if rtype == 16 {
+            let (&len, text) = data.split_first()?;
+            return std::str::from_utf8(text.get(..usize::from(len))?).ok().map(str::to_owned);
+        }
+        at = next + 10 + rdlen;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_txt_query_and_its_answer() {
+        let q = txt_query(0x1234, "a.example").unwrap();
+        assert_eq!(&q[12..], b"\x01a\x07example\x00\x00\x10\x00\x01");
+        assert_eq!(txt_query(1, "a..b"), None);
+        // The same question answered, the record's name pointing back at it.
+        let mut a = q.clone();
+        (a[2], a[3], a[7]) = (0x81, 0x80, 1);
+        a.extend([0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 60, 0, 6, 5]);
+        a.extend(b"15169");
+        assert_eq!(txt_answer(&a, 0x1234).as_deref(), Some("15169"));
+        assert_eq!(txt_answer(&a, 0x1235), None, "someone else's answer");
+        assert_eq!(txt_answer(&q, 0x1234), None, "a query is no answer");
+        assert_eq!(txt_answer(&a[..a.len() - 2], 0x1234), None, "cut short");
+    }
 
     fn client_hello(host: &str) -> Vec<u8> {
         let mut ext = Vec::new();

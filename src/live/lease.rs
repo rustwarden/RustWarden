@@ -42,11 +42,14 @@ fn decode(text: &str) -> Vec<Lease> {
         .collect()
 }
 
-/// The helper's full path, if `program` is one RustWarden launches; a bare name means the Windows copy.
+/// The helper's full path, if `program` is one RustWarden launches; a bare name means the system's own copy.
 fn helper_path(program: &Path, system_root: &str) -> Option<String> {
     let stem = program.file_stem()?.to_str()?.to_ascii_lowercase();
     if program.is_absolute() {
         return matches!(stem.as_str(), "curl" | "nslookup" | "powershell" | "speedtest").then(|| program.to_string_lossy().into_owned());
+    }
+    if !cfg!(windows) {
+        return matches!(stem.as_str(), "curl" | "nslookup").then(|| format!("/usr/bin/{stem}"));
     }
     match stem.as_str() {
         "curl" | "nslookup" => Some(format!(r"{system_root}\System32\{stem}.exe")),
@@ -244,6 +247,14 @@ mod tests {
     fn the_newest_webview_version_wins() {
         assert_eq!(newest_version(["156.0.4314.58", "157.0.4341.46", "99.0.1", "EBWebView", "SetupMetrics"]), Some("157.0.4341.46"));
         assert_eq!(newest_version(["Installer", "x"]), None);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn only_our_helpers_are_recognised_by_their_linux_paths() {
+        assert_eq!(helper_path(Path::new("curl"), "").as_deref(), Some("/usr/bin/curl"));
+        assert_eq!(helper_path(Path::new("/home/u/speedtest"), "").as_deref(), Some("/home/u/speedtest"));
+        assert_eq!(helper_path(Path::new("tar"), ""), None);
     }
 
     #[test]

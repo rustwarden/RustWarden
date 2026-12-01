@@ -157,3 +157,4 @@
 - [Norman] fix: Linux says what is true there instead of naming Windows features, and hides what only Windows can do.
 - [Norman] feat: Settings > Other > Backup > Uninstall RustWarden removes it on Windows (rules, driver, service, startup entry) and Linux (the package, after asking for your password), and can delete your settings and history.
 - [Norman] fix: the Windows tests compile again.
+- [Norman] fix(linux): downloading the country, city and ASN databases no longer fails with "can't start PowerShell": Linux downloads them with curl and unpacks them itself. Other Windows-only leftovers are fixed too: the Team Cymru network lookup works, torrent clients and browsers are recognised by the P2P guard (browsers could be taken for peer-to-peer programs), VPN clients are recognised so their tunnel traffic isn't counted twice, and "Let RustWarden's own downloads through the firewall" opens the right curl.
