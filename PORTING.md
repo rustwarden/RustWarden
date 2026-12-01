@@ -6,7 +6,9 @@ Read `AGENTS.md` too; it was updated for this port.
 
 ## Current status (2026-12-01, release 2.0.0 from `main`) — read this first
 
-The user approved releasing 2.0.0 with **Linux marked beta**, before testing the install themselves. Both platforms have
+**v2.0.0 is published** (both signatures verified; the release run installs the `.deb` and checks the service under AppArmor,
+`packaging/linux/smoke.py`). The user approved releasing with **Linux marked beta** and tests the released package next.
+The VM's development install was set aside (`~/rustwarden-old-test-data`). Both platforms have
 **Settings > Other > Backup > Uninstall RustWarden** (`src/uninstall.rs`; untried live on both).
 
 The user asked the Ubuntu VM session to finish the whole port, **feature parity first** ("as much as we can"), then packaging.
