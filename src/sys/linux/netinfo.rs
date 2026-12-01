@@ -170,6 +170,11 @@ pub fn parse_resolvectl(text: &str) -> HashMap<String, Vec<IpAddr>> {
 }
 
 fn link_dns() -> HashMap<String, Vec<IpAddr>> {
+    // Only the window shows DNS servers. The root service just needs addresses, and its AppArmor profile runs nothing
+    // but nft.
+    if super::is_elevated() {
+        return HashMap::new();
+    }
     let Ok(out) = std::process::Command::new("resolvectl").arg("dns").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() else { return HashMap::new() };
     parse_resolvectl(&String::from_utf8_lossy(&out.stdout))
 }
