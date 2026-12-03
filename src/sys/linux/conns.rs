@@ -334,6 +334,8 @@ mod tests {
     fn this_process_owns_its_listener() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
+        // The shared owner map may predate this listener (another test just built it), so build it afresh.
+        owners_within(Duration::ZERO);
         let mine = listeners().unwrap().into_iter().find(|x| x.port == port).expect("listener visible");
         assert_eq!(mine.pid, std::process::id());
         assert_eq!(mine.scope(), "this PC only");
@@ -344,6 +346,7 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (_s, _) = l.accept().unwrap();
+        owners_within(Duration::ZERO);
         let rows = table(false).unwrap();
         let row = rows.iter().find(|r| r.local == c.local_addr().unwrap()).expect("row");
         assert_eq!((row.state, row.pid), (TcpState::Established, std::process::id()));
