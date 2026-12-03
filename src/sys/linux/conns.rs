@@ -209,11 +209,21 @@ fn cached_in(cache: &OwnerCache, reuse: impl Fn(Instant) -> bool, scan: impl FnO
     map
 }
 
+/// Programs whose own AppArmor profile forbids the service to read them. Listing their descriptors can never succeed
+/// and only writes an `apparmor="DENIED" operation="ptrace"` line to the audit log for every scan, and the service's
+/// profile cannot allow it (the refusal is made by the other program's profile). They hold no connections to name.
+fn refuses_to_be_read(comm: &str) -> bool {
+    comm.trim_end() == "snap-confine"
+}
+
 fn scan_owners() -> HashMap<u64, u32> {
     let mut map = HashMap::new();
     let Ok(procs) = std::fs::read_dir("/proc") else { return map };
     for p in procs.flatten() {
         let Some(pid) = p.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if std::fs::read_to_string(p.path().join("comm")).is_ok_and(|c| refuses_to_be_read(&c)) {
+            continue;
+        }
         let Ok(fds) = std::fs::read_dir(p.path().join("fd")) else { continue };
         for fd in fds.flatten() {
             if let Ok(target) = std::fs::read_link(fd.path())
@@ -397,6 +407,20 @@ mod tests {
         let target = std::fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
         let inode: u64 = target.to_str().unwrap().trim_start_matches("socket:[").trim_end_matches(']').parse().unwrap();
         assert_eq!(owners_since(Instant::now()).get(&inode), Some(&std::process::id()));
+    }
+
+    #[test]
+    fn snap_confine_is_not_scanned_but_ordinary_programs_are() {
+        // Reading snap-confine's descriptors is refused by its AppArmor profile and audit-logged each time.
+        assert!(refuses_to_be_read("snap-confine\n"));
+        assert!(!refuses_to_be_read("snap\n"));
+        assert!(!refuses_to_be_read("firefox\n"));
+        // This process is scanned as before.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&l);
+        let target = std::fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
+        let inode: u64 = target.to_str().unwrap().trim_start_matches("socket:[").trim_end_matches(']').parse().unwrap();
+        assert_eq!(scan_owners().get(&inode), Some(&std::process::id()));
     }
 
     #[test]
