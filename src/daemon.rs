@@ -306,9 +306,11 @@ impl Firewall {
                     Some((_, pid)) if pid != 0 => pid,
                     Some((at, _)) if at >= received => 0,
                     // Not found in an older list: the socket may be newer than it, and a stale list could also name the
-                    // program that had the port before, so a miss reads afresh.
+                    // program that had the port before, so a miss reads afresh. "Afresh" means a scan that began after this
+                    // packet arrived: a map that is merely young can predate the connection, leave its owner unknown, and
+                    // get its first packet dropped by a default-deny firewall (the retransmit then finds the owner).
                     _ => {
-                        let read = conntrack::Owners::read_within(Duration::from_millis(250));
+                        let read = conntrack::Owners::read_since(received);
                         let pid = read.pid(p.proto, p.local, p.remote);
                         sockets = Some((Instant::now(), read));
                         pid

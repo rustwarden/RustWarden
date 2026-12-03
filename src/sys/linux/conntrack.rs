@@ -286,7 +286,15 @@ impl Owners {
 
     /// Like [`Owners::read`], from a socket scan no older than `max_age` (`Duration::ZERO` scans afresh).
     pub fn read_within(max_age: Duration) -> Owners {
-        let inodes = super::conns::owners_within(max_age);
+        Self::from_inodes(&super::conns::owners_within(max_age))
+    }
+
+    /// For a socket that already existed at `since`: reuses a scan only if it began at or after that moment.
+    pub fn read_since(since: Instant) -> Owners {
+        Self::from_inodes(&super::conns::owners_since(since))
+    }
+
+    fn from_inodes(inodes: &std::collections::HashMap<u64, u32>) -> Owners {
         let mut o = Owners::default();
         for s in super::etw::sockdiag::dump().unwrap_or_default() {
             if let Some(pid) = inodes.get(&s.inode) {

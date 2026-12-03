@@ -1,9 +1,9 @@
 //! TCP connection tables.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 #[derive(Clone, Debug)]
 pub struct Conn {
@@ -176,15 +176,36 @@ pub fn owners() -> Arc<HashMap<u64, u32>> {
 /// Like [`owners`], with the caller's own limit on how old the map may be (`Duration::ZERO` always scans). The lock is
 /// held during the scan, so callers arriving together wait for one scan instead of each running their own.
 pub fn owners_within(max_age: Duration) -> Arc<HashMap<u64, u32>> {
-    static CACHE: Mutex<Option<(Instant, Arc<HashMap<u64, u32>>)>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, map)) = cache.as_ref()
-        && at.elapsed() < max_age
+    cached_owners(|began| began.elapsed() < max_age)
+}
+
+/// For a socket that already existed at `since`: the cached map is reused only if its scan began at or after that
+/// moment (so it must include the socket), otherwise it scans afresh. A map that merely looks young is not enough: a
+/// connection made after the last scan began is missing from it, and a packet whose owner can't be found is judged as
+/// an unknown program. Callers arriving together still share one scan.
+pub fn owners_since(since: Instant) -> Arc<HashMap<u64, u32>> {
+    cached_owners(|began| began >= since)
+}
+
+type OwnerCache = Mutex<Option<(Instant, Arc<HashMap<u64, u32>>)>>;
+
+/// The shared map, rebuilt unless `reuse` accepts the moment the cached scan began.
+fn cached_owners(reuse: impl Fn(Instant) -> bool) -> Arc<HashMap<u64, u32>> {
+    static CACHE: OwnerCache = Mutex::new(None);
+    cached_in(&CACHE, reuse, scan_owners)
+}
+
+/// The lock is held during the scan, so callers arriving together wait for one scan instead of each running their own.
+fn cached_in(cache: &OwnerCache, reuse: impl Fn(Instant) -> bool, scan: impl FnOnce() -> HashMap<u64, u32>) -> Arc<HashMap<u64, u32>> {
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((began, map)) = cache.as_ref()
+        && reuse(*began)
     {
         return map.clone();
     }
-    let map = Arc::new(scan_owners());
-    *cache = Some((Instant::now(), map.clone()));
+    let began = Instant::now();
+    let map = Arc::new(scan());
+    *cache = Some((began, map.clone()));
     map
 }
 
@@ -339,6 +360,43 @@ mod tests {
         let mine = listeners().unwrap().into_iter().find(|x| x.port == port).expect("listener visible");
         assert_eq!(mine.pid, std::process::id());
         assert_eq!(mine.scope(), "this PC only");
+    }
+
+    #[test]
+    fn a_map_scanned_before_a_packet_arrived_is_not_reused_for_it() {
+        // The packet-miss path used to accept any map under 250 ms old. A connection made after that scan began is
+        // missing from it, its owner came back unknown, and a default-deny firewall dropped the first packet.
+        let cache: OwnerCache = Mutex::new(None);
+        let scans = std::cell::Cell::new(0u64);
+        let scan = || {
+            scans.set(scans.get() + 1);
+            HashMap::from([(scans.get(), 1)])
+        };
+        let first = Instant::now();
+        cached_in(&cache, |began| began >= first, scan);
+        assert_eq!(scans.get(), 1);
+        // A packet that arrived after that scan began needs a scan of its own...
+        std::thread::sleep(Duration::from_millis(5));
+        let later = Instant::now();
+        assert!(cached_in(&cache, |began| began >= later, scan).contains_key(&2));
+        assert_eq!(scans.get(), 2);
+        // ...which then serves it, and every packet that arrived no later than the scan began, without another.
+        cached_in(&cache, |began| began >= later, scan);
+        cached_in(&cache, |began| began >= first, scan);
+        assert_eq!(scans.get(), 2);
+        // A map's age alone is no proof it knows a new socket, which is what `owners_since` is for.
+        cached_in(&cache, |began| began.elapsed() < Duration::from_secs(60), scan);
+        assert_eq!(scans.get(), 2);
+    }
+
+    #[test]
+    fn owners_since_finds_a_socket_made_after_the_last_scan() {
+        owners_within(Duration::ZERO);
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&l);
+        let target = std::fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
+        let inode: u64 = target.to_str().unwrap().trim_start_matches("socket:[").trim_end_matches(']').parse().unwrap();
+        assert_eq!(owners_since(Instant::now()).get(&inode), Some(&std::process::id()));
     }
 
     #[test]
