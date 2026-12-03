@@ -137,29 +137,67 @@ export default class RustWardenPopups extends Extension {
     _watch(window) {
         if (this._windows.has(window))
             return;
+        // Every window in the session passes through here, but only RustWarden's popups are ever moved. The
+        // application id arrives after the window does, so wait for it on the others instead of listening to
+        // everything they do for as long as they live.
+        const signals = [[window, window.connect('unmanaged', () => this._forget(window))]];
+        this._windows.set(window, {signals, actor: null, actorId: 0, placing: false});
+        if (window.get_wm_class() === APP_ID) {
+            this._listen(window);
+        } else {
+            const wait = window.connect('notify::wm-class', () => {
+                if (window.get_wm_class() === APP_ID)
+                    this._listen(window);
+            });
+            signals.push([window, wait]);
+        }
+    }
+
+    // The signals that keep a RustWarden popup where its title asks.
+    _listen(window) {
+        const entry = this._windows.get(window);
+        if (!entry || entry.placing)
+            return;
+        entry.placing = true;
         const place = () => this._place(window);
-        // The application id and title can arrive after the window does, and the size only once it has drawn.
-        const signals = [
-            [window, window.connect('notify::wm-class', place)],
+        // The title and size can arrive after the window does, and the size only once it has drawn.
+        entry.signals.push(
             [window, window.connect('notify::title', place)],
             [window, window.connect('size-changed', place)],
             [window, window.connect('shown', place)],
             // GNOME puts a new window at the top left of the screen before anything else; if that is where it lands, move it.
             [window, window.connect('position-changed', place)],
-            [window, window.connect('unmanaged', () => this._forget(window))],
-        ];
+        );
         // GNOME places a new window itself; once it has drawn, ours is the last word.
         const actor = window.get_compositor_private();
-        if (actor)
-            signals.push([actor, actor.connect('first-frame', place)]);
-        this._windows.set(window, signals);
+        if (actor) {
+            entry.actor = actor;
+            entry.actorId = actor.connect('first-frame', place);
+        }
         place();
     }
 
     _forget(window) {
-        for (const [source, id] of this._windows.get(window) ?? [])
-            source.disconnect(id);
+        const entry = this._windows.get(window);
+        // First, so a failure below can never leave the window in the map (and so alive) for good.
         this._windows.delete(window);
+        if (!entry)
+            return;
+        for (const [source, id] of entry.signals) {
+            try {
+                source.disconnect(id);
+            } catch (_e) {
+                // Already gone with the window.
+            }
+        }
+        // By the time a window is unmanaged its actor may already be disposed; its signals went with it.
+        if (entry.actor && entry.actorId) {
+            try {
+                entry.actor.disconnect(entry.actorId);
+            } catch (_e) {
+                // Disposed.
+            }
+        }
     }
 
     _place(window) {
