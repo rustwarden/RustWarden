@@ -1,6 +1,8 @@
 //! TCP connection tables.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 #[derive(Clone, Debug)]
@@ -160,8 +162,33 @@ fn all_sockets() -> Vec<Sock> {
     out
 }
 
+/// How old the shared owner map may be for callers that only need a recent one.
+const OWNERS_FRESH: Duration = Duration::from_millis(500);
+
 /// Which process owns each socket inode. Other users' processes are only visible as root.
-pub fn owners() -> HashMap<u64, u32> {
+///
+/// Building the map reads every descriptor of every process, which is costly on a desktop (browsers hold thousands).
+/// Several loops want it, so one scan is shared: a map younger than half a second is reused.
+pub fn owners() -> Arc<HashMap<u64, u32>> {
+    owners_within(OWNERS_FRESH)
+}
+
+/// Like [`owners`], with the caller's own limit on how old the map may be (`Duration::ZERO` always scans). The lock is
+/// held during the scan, so callers arriving together wait for one scan instead of each running their own.
+pub fn owners_within(max_age: Duration) -> Arc<HashMap<u64, u32>> {
+    static CACHE: Mutex<Option<(Instant, Arc<HashMap<u64, u32>>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, map)) = cache.as_ref()
+        && at.elapsed() < max_age
+    {
+        return map.clone();
+    }
+    let map = Arc::new(scan_owners());
+    *cache = Some((Instant::now(), map.clone()));
+    map
+}
+
+fn scan_owners() -> HashMap<u64, u32> {
     let mut map = HashMap::new();
     let Ok(procs) = std::fs::read_dir("/proc") else { return map };
     for p in procs.flatten() {

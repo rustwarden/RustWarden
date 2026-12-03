@@ -227,7 +227,7 @@ const FIREWALL_CHANGES: &[&str] = &["fw.add", "fw.remove", "fw.enable", "fw.rest
 /// Closes the open connections of programs a rule now blocks, as Windows does when its rules change.
 fn end_blocked(rules: &Store) {
     let Ok(sockets) = crate::sys::etw::sockdiag::dump() else { return };
-    let owners = conntrack::Owners::read();
+    let owners = conntrack::Owners::read_within(Duration::ZERO);
     for s in sockets {
         let (local, remote) = (conntrack::canonical(s.local), conntrack::canonical(s.remote));
         let pid = owners.pid(conntrack::TCP, local, remote);
@@ -242,7 +242,7 @@ fn end_blocked(rules: &Store) {
 /// Puts the connections these programs already have under (or out from under) their limits.
 fn mark_open_connections(limits: &Limits, programs: &[String]) {
     let Ok(flows) = conntrack::dump() else { return };
-    let owners = conntrack::Owners::read();
+    let owners = conntrack::Owners::read_within(Duration::ZERO);
     for f in flows {
         // Whichever end is a socket on this machine.
         let pid = Some(owners.pid(f.proto, f.src, f.dst)).filter(|p| *p != 0).unwrap_or_else(|| owners.pid(f.proto, f.reply_src, f.src));
@@ -308,7 +308,7 @@ impl Firewall {
                     // Not found in an older list: the socket may be newer than it, and a stale list could also name the
                     // program that had the port before, so a miss reads afresh.
                     _ => {
-                        let read = conntrack::Owners::read();
+                        let read = conntrack::Owners::read_within(Duration::from_millis(250));
                         let pid = read.pid(p.proto, p.local, p.remote);
                         sockets = Some((Instant::now(), read));
                         pid

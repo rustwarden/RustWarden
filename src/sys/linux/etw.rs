@@ -281,13 +281,13 @@ pub mod sockdiag {
 struct Tracker {
     /// (local, remote, inode) -> counters at the last poll.
     seen: HashMap<(SocketAddr, SocketAddr, u64), (u64, u64)>,
-    owners: HashMap<u64, u32>,
+    owners: std::sync::Arc<HashMap<u64, u32>>,
     owners_at: Instant,
 }
 
 impl Tracker {
     fn new() -> Self {
-        Tracker { seen: HashMap::new(), owners: HashMap::new(), owners_at: Instant::now() - Duration::from_secs(60) }
+        Tracker { seen: HashMap::new(), owners: Default::default(), owners_at: Instant::now() - Duration::from_secs(60) }
     }
 
     /// The pid that owns a socket, refreshing the inode map when an unknown socket shows up (at most twice a second).

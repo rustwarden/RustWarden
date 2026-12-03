@@ -281,7 +281,12 @@ impl Owners {
 
     /// The sockets of this machine now. Other users' processes are only visible as root.
     pub fn read() -> Owners {
-        let inodes = super::conns::owners();
+        Self::read_within(Duration::from_millis(500))
+    }
+
+    /// Like [`Owners::read`], from a socket scan no older than `max_age` (`Duration::ZERO` scans afresh).
+    pub fn read_within(max_age: Duration) -> Owners {
+        let inodes = super::conns::owners_within(max_age);
         let mut o = Owners::default();
         for s in super::etw::sockdiag::dump().unwrap_or_default() {
             if let Some(pid) = inodes.get(&s.inode) {
