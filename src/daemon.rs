@@ -224,17 +224,31 @@ const SOCKETS_FRESH: Duration = Duration::from_millis(500);
 /// Requests that change the rules.
 const FIREWALL_CHANGES: &[&str] = &["fw.add", "fw.remove", "fw.enable", "fw.restore", "fw.adopt", "fw.set_default"];
 
-/// Closes the open connections of programs a rule now blocks, as Windows does when its rules change.
+/// Closes the open connections of programs a rule now blocks, as Windows does when its rules change. TCP sockets are
+/// closed; UDP flows have no socket state to close, so their tracking entry is dropped instead and their next packet is
+/// judged again as a new connection (without this, an open QUIC, call or game flow kept going past a new block).
 fn end_blocked(rules: &Store) {
-    let Ok(sockets) = crate::sys::etw::sockdiag::dump() else { return };
     let owners = conntrack::Owners::read_within(Duration::ZERO);
-    for s in sockets {
-        let (local, remote) = (conntrack::canonical(s.local), conntrack::canonical(s.remote));
-        let pid = owners.pid(conntrack::TCP, local, remote);
-        let Some(program) = (pid != 0).then(|| crate::sys::apps::pid_path(pid)).flatten() else { continue };
-        let conn = Conn { outbound: true, program: Some(&program), proto: conntrack::TCP, local, remote, interface: None };
-        if !remote.ip().is_loopback() && rules.program_blocked(&conn) {
-            let _ = crate::sys::conns::destroy(local, remote);
+    let blocked = |pid: u32, local, remote: std::net::SocketAddr, proto| {
+        let Some(program) = (pid != 0).then(|| crate::sys::apps::pid_path(pid)).flatten() else { return false };
+        let conn = Conn { outbound: true, program: Some(&program), proto, local, remote, interface: None };
+        !remote.ip().is_loopback() && rules.program_blocked(&conn)
+    };
+    if let Ok(sockets) = crate::sys::etw::sockdiag::dump() {
+        for s in sockets {
+            let (local, remote) = (conntrack::canonical(s.local), conntrack::canonical(s.remote));
+            if blocked(owners.pid(conntrack::TCP, local, remote), local, remote, conntrack::TCP) {
+                let _ = crate::sys::conns::destroy(local, remote);
+            }
+        }
+    }
+    if let Ok(flows) = conntrack::dump() {
+        for f in flows.iter().filter(|f| f.proto == conntrack::UDP) {
+            if let Some((pid, local, remote)) = conntrack::flow_owner(&owners, f)
+                && blocked(pid, conntrack::canonical(local), conntrack::canonical(remote), conntrack::UDP)
+            {
+                let _ = conntrack::forget(f);
+            }
         }
     }
 }
@@ -244,9 +258,7 @@ fn mark_open_connections(limits: &Limits, programs: &[String]) {
     let Ok(flows) = conntrack::dump() else { return };
     let owners = conntrack::Owners::read_within(Duration::ZERO);
     for f in flows {
-        // Whichever end is a socket on this machine.
-        let pid = Some(owners.pid(f.proto, f.src, f.dst)).filter(|p| *p != 0).unwrap_or_else(|| owners.pid(f.proto, f.reply_src, f.src));
-        let Some(program) = (pid != 0).then(|| conntrack::path_of(pid)).flatten() else { continue };
+        let Some(program) = conntrack::flow_owner(&owners, &f).and_then(|(pid, ..)| conntrack::path_of(pid)) else { continue };
         if programs.contains(&program) {
             conntrack::set_mark(&f, limits.mark_of(&program));
         }

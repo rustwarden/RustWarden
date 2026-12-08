@@ -206,8 +206,10 @@ fn attribute(kind: u16, data: &[u8]) -> Vec<u8> {
     a
 }
 
-/// The request that sets the mark of the tracked connection `f`.
-fn mark_request(f: &CtFlow, mark: u32) -> Vec<u8> {
+const CT_DELETE_REQUEST: u16 = (1 << 8) | 2;
+
+/// A ctnetlink request of `kind` about the tracked connection `f`, named by its original direction, with `extra` attributes.
+fn flow_request(kind: u16, f: &CtFlow, extra: &[u8]) -> Vec<u8> {
     const NESTED: u16 = 0x8000;
     let (v4, mut ip) = (f.src.is_ipv4(), Vec::new());
     for (end, kinds) in [(f.src, (1, 3)), (f.dst, (2, 4))] {
@@ -220,29 +222,72 @@ fn mark_request(f: &CtFlow, mark: u32) -> Vec<u8> {
     let tuple = [attribute(CTA_TUPLE_IP | NESTED, &ip), attribute(CTA_TUPLE_PROTO | NESTED, &proto)].concat();
     let mut body = vec![if v4 { 2 } else { 10 }, 0, 0, 0];
     body.extend(attribute(CTA_TUPLE_ORIG | NESTED, &tuple));
-    body.extend(attribute(CTA_MARK, &mark.to_be_bytes()));
+    body.extend_from_slice(extra);
     let mut m = ((16 + body.len()) as u32).to_ne_bytes().to_vec();
-    m.extend(CT_NEW_REQUEST.to_ne_bytes());
+    m.extend(kind.to_ne_bytes());
     m.extend(5u16.to_ne_bytes()); // NLM_F_REQUEST | NLM_F_ACK, without CREATE: only a connection that exists
     m.extend([0; 8]);
     m.extend(body);
     m
 }
 
-/// Sets the mark of a connection already tracked. One that has just ended is left alone.
-pub fn set_mark(f: &CtFlow, mark: u32) {
-    let request = mark_request(f, mark);
+/// The request that sets the mark of the tracked connection `f`.
+fn mark_request(f: &CtFlow, mark: u32) -> Vec<u8> {
+    flow_request(CT_NEW_REQUEST, f, &attribute(CTA_MARK, &mark.to_be_bytes()))
+}
+
+/// The request that drops the tracked connection `f`.
+fn delete_request(f: &CtFlow) -> Vec<u8> {
+    flow_request(CT_DELETE_REQUEST, f, &[])
+}
+
+/// Sends one ctnetlink request and returns the kernel's answer: 0 when it was done, else a negative errno.
+fn send_request(request: &[u8]) -> i32 {
     // SAFETY: plain socket calls on an fd closed before returning; the buffers outlive each call.
     unsafe {
         let fd = libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, NETLINK_NETFILTER);
-        if fd >= 0 {
-            let mut reply = [0u8; 256];
-            if libc::send(fd, request.as_ptr().cast(), request.len(), 0) >= 0 {
-                libc::recv(fd, reply.as_mut_ptr().cast(), reply.len(), 0);
-            }
-            libc::close(fd);
+        if fd < 0 {
+            return -std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
         }
+        let mut reply = [0u8; 256];
+        let mut answer = -libc::EIO;
+        if libc::send(fd, request.as_ptr().cast(), request.len(), 0) >= 0 {
+            let n = libc::recv(fd, reply.as_mut_ptr().cast(), reply.len(), 0);
+            // An NLMSG_ERROR reply carries the errno (0 for an acknowledgement) right after the 16-byte header.
+            if n >= 20 && u16::from_ne_bytes([reply[4], reply[5]]) == NLMSG_ERROR {
+                answer = i32::from_ne_bytes([reply[16], reply[17], reply[18], reply[19]]);
+            }
+        }
+        libc::close(fd);
+        answer
     }
+}
+
+/// Sets the mark of a connection already tracked. One that has just ended is left alone.
+pub fn set_mark(f: &CtFlow, mark: u32) {
+    send_request(&mark_request(f, mark));
+}
+
+/// Forgets a tracked connection, so its next packet is a new connection that the firewall judges again. That is how a
+/// UDP flow (QUIC, a call, a game) is ended: it has no socket state to close, and its tracking entry would otherwise
+/// keep it "established", and past the firewall, for as long as packets keep flowing. A flow already gone is not an error.
+pub fn forget(f: &CtFlow) -> Result<(), String> {
+    match send_request(&delete_request(f)) {
+        0 => Ok(()),
+        e if e == -libc::ENOENT => Ok(()),
+        e => Err(format!("couldn't end the flow ({})", std::io::Error::from_raw_os_error(-e))),
+    }
+}
+
+/// The program end of a tracked connection: (pid, local address, remote address), or `None` when no process owns it.
+pub fn flow_owner(owners: &Owners, f: &CtFlow) -> Option<(u32, SocketAddr, SocketAddr)> {
+    // Whichever end is a socket on this machine: the source of an outgoing flow, the (translated) destination of an incoming one.
+    let out = owners.pid(f.proto, f.src, f.dst);
+    if out != 0 {
+        return Some((out, f.src, f.dst));
+    }
+    let inbound = owners.pid(f.proto, f.reply_src, f.src);
+    (inbound != 0).then_some((inbound, f.reply_src, f.src))
 }
 
 /// Which process has each socket, by (protocol, local, remote).
@@ -615,6 +660,29 @@ mod tests {
         let body = &m[20..];
         assert_eq!(tuple(attr(body, CTA_TUPLE_ORIG).unwrap()), Some((UDP, addr("10.0.0.2:40000"), addr("1.1.1.1:53"))));
         assert_eq!(attr(body, CTA_MARK), Some(&0x5257_0001u32.to_be_bytes()[..]));
+    }
+
+    #[test]
+    fn a_delete_request_names_the_connection_and_nothing_else() {
+        let m = delete_request(&ct(1, UDP, "[2001:db8::2]:40000", "[2001:db8::9]:443", 0, 0));
+        assert_eq!(u32::from_ne_bytes(m[..4].try_into().unwrap()) as usize, m.len());
+        assert_eq!(u16::from_ne_bytes([m[4], m[5]]), CT_DELETE_REQUEST);
+        assert_eq!(m[16], 10, "an IPv6 flow is asked about in the IPv6 family");
+        let body = &m[20..];
+        assert_eq!(tuple(attr(body, CTA_TUPLE_ORIG).unwrap()), Some((UDP, addr("[2001:db8::2]:40000"), addr("[2001:db8::9]:443"))));
+        assert_eq!(attr(body, CTA_MARK), None);
+    }
+
+    #[test]
+    fn a_flow_is_owned_by_the_socket_at_whichever_end_is_local() {
+        let mut owners = Owners::default();
+        owners.add(UDP, addr("10.0.0.2:40000"), addr("1.1.1.1:443"), 42);
+        owners.add(UDP, addr("10.0.0.2:5000"), addr("203.0.113.5:6000"), 43);
+        assert_eq!(flow_owner(&owners, &ct(1, UDP, "10.0.0.2:40000", "1.1.1.1:443", 0, 0)), Some((42, addr("10.0.0.2:40000"), addr("1.1.1.1:443"))));
+        // An incoming flow: the remote started it, and the reply comes from this machine's socket.
+        let incoming = ct(2, UDP, "203.0.113.5:6000", "10.0.0.2:5000", 0, 0);
+        assert_eq!(flow_owner(&owners, &incoming), Some((43, addr("10.0.0.2:5000"), addr("203.0.113.5:6000"))));
+        assert_eq!(flow_owner(&owners, &ct(3, UDP, "10.0.0.2:1", "9.9.9.9:1", 0, 0)), None);
     }
 
     #[test]
