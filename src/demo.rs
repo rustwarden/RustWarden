@@ -1421,6 +1421,14 @@ Whitelisted: no"
         })
     }
 
+    fn diagnostics(&self) -> Vec<(String, String)> {
+        // Made up, like the rest of Demo mode: no system commands are run.
+        vec![
+            ("firewall.txt".into(), "Demo mode: sample firewall state.\nReadable: true\nError: none\nSystem firewall on: true\nBlock All active: false\nPrompt active: true\nRustWarden rules: 2\n\nRustWarden block out Spotify | block out | c:\\users\\demo\\appdata\\roaming\\spotify\\spotify.exe | enabled\nRustWarden allow in Steam | allow in | c:\\program files (x86)\\steam\\steam.exe | enabled\n".into()),
+            ("service.txt".into(), "Demo mode: RustWarden's service is not asked.\n".into()),
+        ]
+    }
+
     fn export_history(&self, data: HistoryData, format: HistoryFormat, _days: Option<u32>) -> Result<String, String> {
         // Canned rows in the same shape as Live; the window is ignored because the sample has no real history.
         Ok(match data {

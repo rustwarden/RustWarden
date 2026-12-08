@@ -1931,6 +1931,20 @@ Start RustWarden as administrator once: it undoes Block All automatically."
         }
     }
 
+    /// Settings > Other > Save diagnostics: asks where, then gathers and writes the bundle on a thread (it runs system
+    /// commands and asks the service).
+    pub fn save_diagnostics(&mut self, ctx: &egui::Context) {
+        let name = format!("RustWarden-diagnostics-{}.zip", crate::clock::file_stamp());
+        let Some(path) = crate::sys::save_dialog("Save diagnostics", &name, "Zip archive", "zip") else { return };
+        let (slot, backend, settings, ctx) = (self.history_result.clone(), self.backend.clone(), self.settings.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let parts = crate::diag::collect(&settings, backend.diagnostics());
+            let result = crate::diag::save(&path, &parts).map(|()| path.clone());
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+            ctx.request_repaint();
+        });
+    }
+
     pub fn request_snapshot(&mut self, ctx: &egui::Context) {
         let Some(path) = crate::sys::save_dialog("Save snapshot", &format!("RustWarden-{}.png", crate::clock::file_stamp()), "PNG image", "png") else { return };
         let slot = self.snapshot_result.clone();

@@ -94,6 +94,7 @@ System Plugins, Notification Plugins, Install from file, Reinstall default plugi
 | General | Send a test notification | [Testing](alerts/index.md#testing) |
 | General | Reset window | [Upkeep](maintenance.md#window) |
 | Backup | Export / Import rules and settings | [Backup](maintenance.md#backup-and-restore) |
+| Backup | Save diagnostics | [Diagnostics bundle](maintenance.md#diagnostics-bundle) |
 | Backup | Clean up downloaded components | [Clean up](maintenance.md#clean-up) |
 | Updates | Update channel (Release / Dev), Run wizard (Dev) | [Updates](maintenance.md#updates) |
 | Advanced *(Windows)* | App mode (Normal / Driver), Driver install, Line speed, Learn host names, QUIC fallback | [Driver mode](driver-mode.md) |

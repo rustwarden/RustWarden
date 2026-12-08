@@ -18,6 +18,7 @@ mod daemon;
 mod data;
 mod demo;
 mod destrules;
+mod diag;
 mod domainblock;
 mod driver;
 mod export;

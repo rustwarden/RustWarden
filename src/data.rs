@@ -1442,6 +1442,9 @@ pub trait Backend: Send + Sync {
     fn reset_baseline(&self) -> Result<(), String>;
     /// Walks the alert log's hash chain. Reads the whole log, so callers run it off the UI thread.
     fn verify_alerts(&self) -> Result<AlertCheck, String>;
+    /// This backend's files for a diagnostics bundle (see `crate::diag`): the firewall state it sees and, in Live mode,
+    /// what the system reports. Runs commands and asks the service, so callers run it off the UI thread.
+    fn diagnostics(&self) -> Vec<(String, String)>;
     /// The stored history as CSV or JSON text, from the last `days` days (`None` = everything kept). Reads the database, so callers run it off the UI thread.
     fn export_history(&self, data: HistoryData, format: HistoryFormat, days: Option<u32>) -> Result<String, String>;
     /// What the Prometheus endpoint reports for one scrape. Reads the database, so it runs on the endpoint's thread.

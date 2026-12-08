@@ -40,6 +40,22 @@ The tamper-protection password is left out. Tokens and webhook addresses stay **
 
 Rules are named after the app, so export and import is how you keep them across a reinstall or after renaming the exe. It works in Demo mode too.
 
+## Diagnostics bundle
+
+**Settings > Other > Backup > Diagnostics > Save…** writes one `.zip` to attach to a bug report. You choose where it goes, and nothing is sent anywhere. It holds:
+
+| File | What |
+|---|---|
+| `about.txt` | RustWarden's version, the system (Windows version, or the Linux distribution, kernel and session type), Live or Demo, and whether it runs elevated |
+| `firewall.txt` | The firewall state RustWarden sees: whether it can read it, whether the system firewall is on, Block All / Prompt, and RustWarden's own rules |
+| `windows-firewall.txt` *(Windows)* | `netsh advfirewall show allprofiles` |
+| `service.txt` | The RustWarden service's status (`sc query` on Windows; `systemctl status` and the last 400 journal lines on Linux) |
+| `nftables.txt` *(Linux)* | RustWarden's nftables table (`nft list table inet rustwarden`), read by the service |
+| `apparmor.txt` *(Linux)* | AppArmor refusals of RustWarden's profiles since this boot, from the kernel log |
+| `logs/` | The last 256 KB of each of RustWarden's own logs (see [Where are the logs?](troubleshooting.md#where-are-the-logs)) |
+
+Your settings, password, tokens and webhook addresses are not included. Logs and rules do name programs, addresses and host names, so look through the zip before sharing it. On Linux the journal is readable by administrators (the `adm` and `systemd-journal` groups); for other users those files say they couldn't be read. In Demo mode the firewall and service files are samples and no system commands run.
+
 ## Clean up
 
 RustWarden has no installer, so anything it downloads stays on disk. **Settings > Other > Backup > Clean up > Remove…** deletes:

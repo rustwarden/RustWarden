@@ -60,6 +60,7 @@ enum Outcome {
     TestThreat,
     /// Save the firewall rules to a file the user picks.
     ExportRules,
+    SaveDiagnostics,
     /// Pick a rules file and ask before applying it.
     ImportRules,
     /// Switch to (confirmed first) or create a firewall ruleset; Settings comes back if nothing opens.
@@ -1248,6 +1249,10 @@ impl RustWarden {
                 self.export_rules();
                 self.dialog = Some(dialog);
             }
+            Outcome::SaveDiagnostics => {
+                self.save_diagnostics(ctx);
+                self.dialog = Some(dialog);
+            }
             Outcome::ImportRules => match self.begin_rules_import() {
                 Some(confirm) => {
                     if let Dialog::Settings(draft) = dialog {
@@ -1615,6 +1620,14 @@ fn other_section(ui: &mut Ui, s: &mut Settings, out: &mut Outcome) {
                     *out = Outcome::ImportRules;
                 }
             });
+            });
+
+            group(ui, "Diagnostics", |c| {
+                c.row("Save diagnostics", "Saves a .zip to attach to a bug report: RustWarden's version and system details, the ends of its logs, the state of its firewall and, from the system, the firewall and service status (on Linux also the service's journal, its nftables table and AppArmor refusals). Nothing is sent anywhere and your settings and secrets are left out, but logs name programs and addresses, so look through it before sharing.", |ui| {
+                    if ui.button("Save…").clicked() {
+                        *out = Outcome::SaveDiagnostics;
+                    }
+                });
             });
 
             if s.mode == Mode::Demo || crate::uninstall::offered() {

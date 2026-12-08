@@ -8,6 +8,7 @@ The full feature list. For an overview, see the [README](README.md).
 
 - Runs on Ubuntu 26.04 with GNOME on Wayland, installed from one `.deb` with a system service, AppArmor profiles and a GNOME extension for popups.
 - **Uninstall** from Settings > Other > Backup, on Windows and Linux.
+- **Diagnostics bundle** (Settings > Other > Backup > Diagnostics): one .zip for a bug report with the version and system details, the last 256 KB of each RustWarden log, the firewall state and RustWarden's rules, and from the system the firewall and service status (Windows: `netsh advfirewall`, `sc query`; Linux: `systemctl status`, the service's journal, its nftables table read through the service, and this boot's AppArmor refusals of RustWarden). Written where you choose and never sent; settings and secrets are left out. Demo mode writes sample firewall and service files.
 - **Updates from inside RustWarden:** it checks for a new version, downloads it, checks its signature, asks for your password to install it and restarts itself. It also restarts after you upgrade the package by hand.
 - The features below work on both systems unless they name Windows, a driver or Driver mode. On Linux, download limits, host names, block by domain, forced DNS, QUIC fallback, packet capture, UDP flows in Live Connections and the port scan, second DHCP server and TLS fingerprint alerts need no driver.
 - What is hidden or different on Linux is listed in [RustWarden on Linux](https://rustwarden.github.io/RustWarden/getting-started/install-linux/#what-is-different-from-windows).

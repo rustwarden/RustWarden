@@ -440,6 +440,12 @@ impl Tracker {
     }
 }
 
+/// RustWarden's nftables table as `nft list table` prints it, for a diagnostics bundle. Root only.
+pub fn list_table() -> Result<String, String> {
+    let out = std::process::Command::new(NFT).args(["list", "table"]).args(TABLE.split(' ')).output().map_err(|e| format!("can't run {NFT} ({e})"))?;
+    if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) } else { Err(format!("nft: {}", String::from_utf8_lossy(&out.stderr).trim())) }
+}
+
 pub fn nft(script: &str) -> Result<(), String> {
     let mut child = std::process::Command::new(NFT).args(["-f", "-"]).stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| format!("can't run {NFT} ({e})"))?;
     if let Some(mut stdin) = child.stdin.take() {

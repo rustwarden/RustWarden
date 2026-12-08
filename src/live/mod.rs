@@ -1204,6 +1204,34 @@ impl Backend for LiveBackend {
         Ok(crate::metrics::Snapshot { wan_down: totals.wan, wan_up: totals.wan_up, blocked, alerts, apps })
     }
 
+    fn diagnostics(&self) -> Vec<(String, String)> {
+        let fw = self.shared.state().fw.clone();
+        let mut t = format!(
+            "Readable: {}\nError: {}\nSystem firewall on: {}\nBlock All active: {}\nPrompt active: {}\nMalicious addresses blocked: {}\nRustWarden rules: {}\n\n",
+            fw.readable,
+            fw.error.as_deref().unwrap_or("none"),
+            fw.windows_firewall_on,
+            fw.block_all_active,
+            fw.ask_active,
+            fw.threat_blocked.len(),
+            fw.rules.len()
+        );
+        for r in &fw.rules {
+            let svc = if r.service.is_empty() { String::new() } else { format!(" service {}", r.service) };
+            t += &format!(
+                "{} | {} {} | {}{svc} | {}\n",
+                r.name,
+                if r.block { "block" } else { "allow" },
+                if r.outbound { "out" } else { "in" },
+                r.program,
+                if r.enabled { "enabled" } else { "disabled" }
+            );
+        }
+        let mut parts = vec![("firewall.txt".to_owned(), t)];
+        parts.extend(crate::sys::diag::parts());
+        parts
+    }
+
     fn export_history(&self, data: HistoryData, format: HistoryFormat, days: Option<u32>) -> Result<String, String> {
         let since = days.map_or(i64::MIN, |d| crate::clock::now_unix() - i64::from(d) * 86_400);
         let db = self.shared.open_db().map_err(|e| e.to_string())?;

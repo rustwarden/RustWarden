@@ -60,6 +60,11 @@ pub mod defender;
 #[path = "linux/defender.rs"]
 pub mod defender;
 #[cfg(windows)]
+pub mod diag;
+#[cfg(not(windows))]
+#[path = "linux/diag.rs"]
+pub mod diag;
+#[cfg(windows)]
 pub mod dpapi;
 #[cfg(not(windows))]
 #[path = "linux/dpapi.rs"]

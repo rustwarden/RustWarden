@@ -73,4 +73,4 @@ All in `%LOCALAPPDATA%\RustWarden`:
 
 ## Reporting a bug
 
-Open an issue on [GitHub](https://github.com/rustwarden/RustWarden/issues). Include your RustWarden version (**RustWarden menu > About**), whether you're in Live or Demo, Normal or Driver mode, and a [snapshot](maintenance.md#snapshots) if it's visual. Check logs for anything private before attaching them. For security problems, see [SECURITY.md](https://github.com/rustwarden/RustWarden/blob/main/SECURITY.md).
+Open an issue on [GitHub](https://github.com/rustwarden/RustWarden/issues). Include your RustWarden version (**RustWarden menu > About**), whether you're in Live or Demo, Normal or Driver mode, and a [snapshot](maintenance.md#snapshots) if it's visual. A [diagnostics bundle](maintenance.md#diagnostics-bundle) (Settings > Other > Backup > Diagnostics) gathers the version, logs and firewall state in one zip; check it for anything private before attaching it. For security problems, see [SECURITY.md](https://github.com/rustwarden/RustWarden/blob/main/SECURITY.md).

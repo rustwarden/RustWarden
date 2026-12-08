@@ -627,6 +627,7 @@ pub fn run() -> i32 {
     let handler: Handler = Arc::new(move |method, params| match method {
         "conn.kill" => kill_connection(params),
         "conn.udp" => udp_flows(),
+        "diag.nft" => conntrack::list_table().map(Value::String),
         m if m.starts_with("fw.") => firewall.call(m, params),
         m if m.starts_with("net.") => net_rules.call(m, params),
         m if m.starts_with("qos.") => firewall.limit(m, params),
