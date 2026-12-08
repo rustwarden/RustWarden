@@ -22,6 +22,8 @@ pub enum Tab {
     Bandwidth,
     AlertRules,
     Baseline,
+    /// Firewall > Schedules.
+    Schedules,
     /// A tab of a running `.wasm` plugin: its position in `wasm::manager::tabs()`.
     Plugin(usize),
 }
@@ -41,13 +43,15 @@ impl Tab {
             Tab::Bandwidth => "bandwidth",
             Tab::AlertRules => "alert_rules",
             Tab::Baseline => "baseline",
+            Tab::Schedules => "schedules",
             // Not reopened at the next start: the plugin may not be running then.
             Tab::Plugin(_) => "plugin",
         }
     }
 
     /// Every tab, including the sub-tabs.
-    const EVERY: [Tab; 11] = [Tab::Traffic, Tab::Protect, Tab::Log, Tab::Scanner, Tab::Hardware, Tab::Dns, Tab::Connections, Tab::DestRules, Tab::Bandwidth, Tab::AlertRules, Tab::Baseline];
+    const EVERY: [Tab; 12] =
+        [Tab::Traffic, Tab::Protect, Tab::Log, Tab::Scanner, Tab::Hardware, Tab::Dns, Tab::Connections, Tab::DestRules, Tab::Bandwidth, Tab::AlertRules, Tab::Baseline, Tab::Schedules];
 
     pub fn from_key(key: &str) -> Option<Tab> {
         Self::EVERY.into_iter().find(|t| t.key() == key)
@@ -69,6 +73,7 @@ impl Tab {
             Tab::Bandwidth => ("Bandwidth", "Limits"),
             Tab::AlertRules => ("Alert", "Rules"),
             Tab::Baseline => ("Behaviour", "Baseline"),
+            Tab::Schedules => ("Block", "Schedules"),
             Tab::Plugin(_) => ("Plugin", ""),
         }
     }
@@ -76,7 +81,7 @@ impl Tab {
     fn icon(self) -> Icon {
         match self {
             Tab::Traffic => Icon::Traffic,
-            Tab::Protect | Tab::Connections | Tab::DestRules | Tab::Bandwidth => Icon::Shield,
+            Tab::Protect | Tab::Connections | Tab::DestRules | Tab::Bandwidth | Tab::Schedules => Icon::Shield,
             Tab::Log | Tab::AlertRules | Tab::Baseline => Icon::Alerts,
             Tab::Scanner => Icon::Scanner,
             Tab::Hardware => Icon::Chip,
@@ -432,6 +437,8 @@ pub struct RustWarden {
     pub dest_cols: Vec<f32>,
     pub qos_draft: QosDraft,
     pub rule_draft: crate::ui::alert_rules::RuleDraft,
+    /// The new-schedule form of Firewall > Schedules.
+    pub schedule_draft: crate::ui::schedules::ScheduleDraft,
     pub qos_cols: Vec<f32>,
     pub log: LogState,
     pub dns: DnsState,
@@ -720,6 +727,7 @@ impl RustWarden {
             dest_cols: Vec::new(),
             qos_draft: QosDraft::default(),
             rule_draft: Default::default(),
+            schedule_draft: Default::default(),
             qos_cols: Vec::new(),
             protect: ProtectState {
                 info: backend.firewall_info(),
@@ -1210,7 +1218,10 @@ Start RustWarden as administrator once: it undoes Block All automatically."
 
     /// The Firewall tab's sub-tabs: the firewall rules and the live connections table.
     fn protect_tabs(&mut self, ui: &mut Ui) {
-        self.sub_tab_strip(ui, vec![(Tab::Protect, "Firewall"), (Tab::Connections, "Live Connections"), (Tab::DestRules, "Destination Rules"), (Tab::Bandwidth, "Limits / QoS")]);
+        self.sub_tab_strip(
+            ui,
+            vec![(Tab::Protect, "Firewall"), (Tab::Connections, "Live Connections"), (Tab::DestRules, "Destination Rules"), (Tab::Bandwidth, "Limits / QoS"), (Tab::Schedules, "Schedules")],
+        );
     }
 
     fn sub_tab_strip(&mut self, ui: &mut Ui, subs: Vec<(Tab, &'static str)>) {
@@ -1242,6 +1253,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
                 Tab::Log => Icon::Alerts,
                 Tab::AlertRules => Icon::Sliders,
                 Tab::Baseline => Icon::Wave,
+                Tab::Schedules => Icon::Hourglass,
                 Tab::Scanner => Icon::Scanner,
                 _ => Icon::Search,
             };
@@ -1474,7 +1486,7 @@ Start RustWarden as administrator once: it undoes Block All automatically."
             let resp = ui.interact(r, Id::unique(("tab", tab)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let active = self.tab == tab
                 || (tab == Tab::Scanner && matches!(self.tab, Tab::Dns | Tab::Plugin(_)))
-                || (tab == Tab::Protect && matches!(self.tab, Tab::Connections | Tab::DestRules | Tab::Bandwidth))
+                || (tab == Tab::Protect && matches!(self.tab, Tab::Connections | Tab::DestRules | Tab::Bandwidth | Tab::Schedules))
                 || (tab == Tab::Log && matches!(self.tab, Tab::AlertRules | Tab::Baseline));
             if resp.clicked() && !active {
                 self.tab = tab;
@@ -1948,6 +1960,7 @@ impl eframe::App for RustWarden {
         self.poll_traffic();
         self.poll_tabs();
         self.poll_pending_blocks();
+        self.poll_schedules();
         self.poll_prompt_timer();
         self.poll_verdicts();
         self.poll_update(ctx);
@@ -2068,15 +2081,24 @@ impl eframe::App for RustWarden {
         if matches!(self.tab, Tab::Log | Tab::AlertRules | Tab::Baseline) {
             Panel::top("alert_tabs").exact_size(snap(&ctx, 42.0)).frame(Frame::NONE.fill(theme::surface())).show(ui, |ui| self.alert_tabs(ui));
         }
-        if matches!(self.tab, Tab::Protect | Tab::Connections | Tab::DestRules | Tab::Bandwidth) {
+        if matches!(self.tab, Tab::Protect | Tab::Connections | Tab::DestRules | Tab::Bandwidth | Tab::Schedules) {
             Panel::top("protect_tabs").exact_size(snap(&ctx, 42.0)).frame(Frame::NONE.fill(theme::surface())).show(ui, |ui| self.protect_tabs(ui));
         }
 
         let bg = match self.tab {
             Tab::Traffic if self.traffic.view == 0 => theme::teal_bg(),
-            Tab::Log | Tab::AlertRules | Tab::Baseline | Tab::Protect | Tab::Scanner | Tab::Dns | Tab::Connections | Tab::DestRules | Tab::Bandwidth | Tab::Hardware | Tab::Plugin(_) => {
-                theme::panel_bg()
-            }
+            Tab::Log
+            | Tab::AlertRules
+            | Tab::Baseline
+            | Tab::Protect
+            | Tab::Scanner
+            | Tab::Dns
+            | Tab::Connections
+            | Tab::DestRules
+            | Tab::Bandwidth
+            | Tab::Schedules
+            | Tab::Hardware
+            | Tab::Plugin(_) => theme::panel_bg(),
             // Connections falls through to the surface colour, like the DNS log.
             _ => theme::surface(),
         };
@@ -2091,6 +2113,7 @@ impl eframe::App for RustWarden {
             Tab::DestRules => self.dest_rules_tab(ui),
             Tab::Bandwidth => self.bandwidth_tab(ui),
             Tab::AlertRules => self.alert_rules_tab(ui),
+            Tab::Schedules => self.schedules_tab(ui),
             Tab::Baseline => self.baseline_tab(ui),
             Tab::Plugin(i) => {
                 if let Some(t) = crate::plugins::wasm::manager::tabs().into_iter().nth(i) {

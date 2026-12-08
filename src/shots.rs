@@ -37,6 +37,21 @@ const SCREENS: &[(&str, Setup, Window)] = &[
     ("network-scanner", |app| app.tab = Tab::Scanner, Window::Main),
     ("hardware", |app| app.tab = Tab::Hardware, Window::Main),
     ("live-connections", |app| app.tab = Tab::Connections, Window::Main),
+    (
+        "schedules",
+        |app| {
+            // Two schedules on Demo programs: an every-evening one (on all day here, so it shows as blocking) and school nights.
+            use crate::schedule::{BlockSchedule, DAY_PRESETS};
+            let mut every = BlockSchedule { id: 1, key: "rustdesk remote desktop".into(), name: "RustDesk Remote Desktop".into(), from: 0, to: 0, days: DAY_PRESETS[0].1, ..BlockSchedule::default() };
+            every.directions = vec![crate::data::Direction::In, crate::data::Direction::Out];
+            let nights =
+                BlockSchedule { id: 2, key: "google drive".into(), name: "Google Drive".into(), from: 21 * 60, to: 7 * 60, days: DAY_PRESETS[2].1, enabled: false, ..BlockSchedule::default() };
+            app.settings.block_schedules = vec![every, nights];
+            app.schedule_draft.key = "visual studio code".into();
+            app.tab = Tab::Schedules;
+        },
+        Window::Main,
+    ),
     ("dns-log", |app| app.tab = Tab::Dns, Window::Main),
     ("speedtest", |app| app.tab = Tab::Plugin(1), Window::Main),
     ("ping", |app| app.tab = Tab::Plugin(0), Window::Main),

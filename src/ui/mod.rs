@@ -12,6 +12,7 @@ pub(crate) mod map;
 pub(crate) mod notes;
 pub(crate) mod plugins;
 pub(crate) mod popup;
+pub mod schedules;
 pub(crate) use popup::Banners;
 pub(crate) mod protect;
 pub(crate) mod scanner;

@@ -468,6 +468,8 @@ pub struct Settings {
     pub quotas: Vec<Quota>,
     /// What happens to alerts after they are raised (Alerts > Rules); the first matching rule applies.
     pub alert_rules: Vec<crate::alertrules::AlertRule>,
+    /// Firewall > Schedules: programs blocked between set times on chosen days.
+    pub block_schedules: Vec<crate::schedule::BlockSchedule>,
     /// Learn each app's usual countries, networks, hours and daily volume, and alert on departures (needs per-app measurement).
     pub baseline: bool,
     /// Days of history an app's baseline is built from.
@@ -726,6 +728,7 @@ impl Default for Settings {
             data_plan: DataPlan::default(),
             quotas: Vec::new(),
             alert_rules: Vec::new(),
+            block_schedules: Vec::new(),
             baseline: false,
             baseline_days: 14,
             baseline_learn_days: 7,

@@ -37,6 +37,7 @@ mod report;
 mod rescue;
 mod rules_file;
 mod scandetect;
+mod schedule;
 mod settings;
 mod shots;
 mod snapshot;

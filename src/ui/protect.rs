@@ -597,7 +597,7 @@ impl RustWarden {
         let screen = ctx.content_rect();
         let pos = pos2(pos.x.min(screen.right() - width - 12.0).max(screen.left() + 8.0), pos.y.min(screen.bottom() - 300.0).max(screen.top() + 8.0));
         let (mut do_scan, mut do_upload, mut hide, mut incognito, mut block_now) = (false, false, false, false, false);
-        let mut view_baseline = false;
+        let (mut view_baseline, mut schedule) = (false, false);
         let mut verdicts: Option<(Verdict, Verdict)> = None;
         let mut popup_delay: Option<u64> = None;
         let mut show_alerts = self.protect.show_alerts;
@@ -780,6 +780,10 @@ impl RustWarden {
                                 view_baseline = true;
                                 ui.close();
                             }
+                            if widgets::check_item(ui, false, "Schedule a block…").clicked() {
+                                schedule = true;
+                                ui.close();
+                            }
                             if widgets::check_item(ui, false, "Hide App").clicked() {
                                 hide = true;
                                 ui.close();
@@ -820,6 +824,10 @@ impl RustWarden {
         if view_baseline {
             self.protect.selected = None;
             self.open_baseline(&key);
+        } else if schedule {
+            self.protect.selected = None;
+            self.schedule_draft = crate::ui::schedules::ScheduleDraft { key: key.clone(), ..Default::default() };
+            self.tab = crate::app::Tab::Schedules;
         } else if hide {
             self.settings.hidden_apps.push(key.clone());
             self.protect.selected = None;
@@ -897,7 +905,7 @@ Program rules are applied like clicking their chips on the Firewall tab. Destina
     }
 
     /// Why firewall changes are refused right now, if they are.
-    fn read_only_reason(&self) -> Option<String> {
+    pub(crate) fn read_only_reason(&self) -> Option<String> {
         self.protect.info.read_only.clone().or_else(|| (self.caps.live && !self.caps.firewall_write).then(|| "the firewall can't be read right now".to_owned()))
     }
 
@@ -1070,7 +1078,41 @@ Program rules are applied like clicking their chips on the Firewall tab. Destina
         }
     }
 
-    fn set_verdict(&mut self, key: &str, direction: Direction, verdict: Verdict) {
+    /// Starts and ends the blocks of Firewall > Schedules as their windows open and close. Runs every frame, also while
+    /// the window is hidden in the tray; each schedule acts only when its state changes.
+    pub(crate) fn poll_schedules(&mut self) {
+        if self.settings.block_schedules.is_empty() || self.protect.apps.is_empty() || self.read_only_reason().is_some() {
+            return;
+        }
+        let (minute, weekday) = crate::alertrules::when(crate::clock::now_unix());
+        let mut steps = Vec::new();
+        let mut changed = false;
+        for s in &mut self.settings.block_schedules {
+            // Until the app list knows the program, its state can't be read; the schedule waits for it.
+            let Some(app) = self.protect.apps.iter().find(|a| a.key == s.key) else { continue };
+            let (inbound, outbound) = (app.inbound, app.outbound);
+            let before = (s.active, s.applied.clone());
+            if let Some(step) = s.step(minute, weekday, |d| if d == Direction::In { inbound } else { outbound }) {
+                steps.push((s.key.clone(), app.name.clone(), step));
+            }
+            changed |= before != (s.active, s.applied.clone());
+        }
+        if changed {
+            let _ = self.settings.save();
+        }
+        for (key, name, step) in steps {
+            let (directions, verdict, what) = match step {
+                crate::schedule::Step::Block(d) => (d, Verdict::Blocked, "started: blocked"),
+                crate::schedule::Step::Allow(d) => (d, Verdict::Allowed, "ended: allowed"),
+            };
+            for d in directions {
+                self.set_verdict(&key, d, verdict);
+            }
+            self.notify(&format!("Schedule {what} {name}"));
+        }
+    }
+
+    pub(crate) fn set_verdict(&mut self, key: &str, direction: Direction, verdict: Verdict) {
         // Changing a direction by hand cancels a block still waiting for it.
         let before = self.settings.pending_blocks.len();
         for p in self.settings.pending_blocks.iter_mut().filter(|p| p.key == key) {

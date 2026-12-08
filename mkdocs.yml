@@ -66,6 +66,7 @@ nav:
       - Live Connections: firewall/live-connections.md
       - Destination Rules: firewall/destination-rules.md
       - Limits / QoS: firewall/limits-qos.md
+      - Schedules: firewall/schedules.md
       - "Rescue: remove every rule": firewall/rescue.md
   - Alerts:
       - alerts/index.md
