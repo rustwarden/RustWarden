@@ -319,6 +319,23 @@ pub fn kill(r: &ConnRow) -> Result<(), String> {
     }
 }
 
+/// One UDP flow: (pid, local, remote, (received, sent) bytes when known).
+pub type UdpFlowRow = (u32, SocketAddr, SocketAddr, Option<(u64, u64)>);
+
+/// UDP flows with their program: (pid, local, remote, (received, sent) bytes). Windows sees them only through the
+/// driver (`live::sniff`), so this has none; Linux asks its service.
+pub fn udp_flows() -> Vec<UdpFlowRow> {
+    Vec::new()
+}
+
+/// Whether [`end_udp`] can end a UDP flow. Windows ends them through the driver instead.
+pub const ENDS_UDP: bool = false;
+
+/// Ends a UDP flow; on Windows the driver does it (`live::sniff::kill_udp`).
+pub fn end_udp(_local: SocketAddr, _remote: SocketAddr) -> Result<(), String> {
+    Err("Windows ends UDP flows through the driver.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

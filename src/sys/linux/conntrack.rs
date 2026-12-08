@@ -508,6 +508,68 @@ pub fn set_filtering(on: bool) -> Result<(), String> {
     nft(&filter_script(on))
 }
 
+/// How long "End" on a UDP flow drops its packets, as on Windows: UDP has no connection to close.
+pub const UDP_END_SECS: u32 = 60;
+/// Before the queue (so a dropped flow's packets aren't each judged again) and after connection tracking.
+const UDP_END_PRIORITY: i32 = -160;
+
+/// The `nft` script that drops both directions of the UDP flow `local` <-> `remote` for [`UDP_END_SECS`]. The flow
+/// goes into a set whose entries expire on their own, so nothing has to come back to lift the block; the set and its
+/// chains are in RustWarden's table, which is removed with the rest of it.
+pub fn udp_end_script(local: SocketAddr, remote: SocketAddr) -> Result<String, String> {
+    let set = match (local.ip(), remote.ip()) {
+        (IpAddr::V4(_), IpAddr::V4(_)) => "udp_end4",
+        (IpAddr::V6(_), IpAddr::V6(_)) => "udp_end6",
+        _ => return Err("That flow mixes IPv4 and IPv6 addresses.".into()),
+    };
+    let mut script = format!(
+        "table {TABLE} {{\n  set udp_end4 {{ type ipv4_addr . inet_service . ipv4_addr . inet_service; flags timeout; }}\n  set udp_end6 {{ type ipv6_addr . inet_service . ipv6_addr . inet_service; flags timeout; }}\n"
+    );
+    for (chain, hook) in [("udp_end_in", "input"), ("udp_end_out", "output")] {
+        script += &format!("  chain {chain} {{\n    type filter hook {hook} priority {UDP_END_PRIORITY}; policy accept;\n  }}\n");
+    }
+    script += &format!("}}\nflush chain {TABLE} udp_end_in\nflush chain {TABLE} udp_end_out\n");
+    for (family, set_name) in [("ip", "udp_end4"), ("ip6", "udp_end6")] {
+        // Elements are (local address, local port, remote address, remote port), so an incoming packet is matched turned round.
+        script += &format!("add rule {TABLE} udp_end_out {family} saddr . udp sport . {family} daddr . udp dport @{set_name} drop\n");
+        script += &format!("add rule {TABLE} udp_end_in {family} daddr . udp dport . {family} saddr . udp sport @{set_name} drop\n");
+    }
+    script += &format!("add element {TABLE} {set} {{ {} . {} . {} . {} timeout {UDP_END_SECS}s }}\n", local.ip(), local.port(), remote.ip(), remote.port());
+    Ok(script)
+}
+
+/// Drops the UDP flow `local` <-> `remote` for [`UDP_END_SECS`]. Root only.
+pub fn end_udp(local: SocketAddr, remote: SocketAddr) -> Result<(), String> {
+    nft(&udp_end_script(local, remote)?)
+}
+
+/// One UDP flow with the program on this machine that owns it, for the window's Live Connections.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UdpFlow {
+    pub pid: u32,
+    pub local: SocketAddr,
+    pub remote: SocketAddr,
+    /// (received, sent) bytes, when counting is on.
+    pub bytes: (u64, u64),
+}
+
+/// The UDP flows in `flows` that a program on this machine owns, without loopback, multicast and broadcast ones
+/// (discovery chatter, not conversations), at most 500.
+pub fn udp_flows(flows: &[CtFlow], owners: &Owners) -> Vec<UdpFlow> {
+    let chatter = |ip: IpAddr| ip.is_loopback() || ip.is_multicast() || ip.is_unspecified() || matches!(ip, IpAddr::V4(a) if a.is_broadcast() || a.octets()[3] == 255);
+    flows
+        .iter()
+        .filter(|f| f.proto == UDP)
+        .filter_map(|f| {
+            let (pid, local, remote) = flow_owner(owners, f)?;
+            // Bytes the source sent go out when this machine started the flow, and come in when the remote did.
+            let bytes = if local == f.src { (f.reply_bytes, f.orig_bytes) } else { (f.orig_bytes, f.reply_bytes) };
+            (!chatter(remote.ip()) && remote.port() != 0).then_some(UdpFlow { pid, local: canonical(local), remote: canonical(remote), bytes })
+        })
+        .take(500)
+        .collect()
+}
+
 /// Removes everything RustWarden added to nftables, and undoes [`enable`].
 pub fn restore() {
     disable();
@@ -660,6 +722,35 @@ mod tests {
         let body = &m[20..];
         assert_eq!(tuple(attr(body, CTA_TUPLE_ORIG).unwrap()), Some((UDP, addr("10.0.0.2:40000"), addr("1.1.1.1:53"))));
         assert_eq!(attr(body, CTA_MARK), Some(&0x5257_0001u32.to_be_bytes()[..]));
+    }
+
+    #[test]
+    fn ending_a_udp_flow_drops_both_directions_for_a_minute_in_rustwardens_table() {
+        let s = udp_end_script(addr("10.0.0.2:40000"), addr("1.1.1.1:443")).unwrap();
+        assert!(s.contains("set udp_end4 { type ipv4_addr . inet_service . ipv4_addr . inet_service; flags timeout; }"));
+        assert!(s.contains("hook output priority -160;") && s.contains("hook input priority -160;"));
+        assert!(s.contains("add rule inet rustwarden udp_end_out ip saddr . udp sport . ip daddr . udp dport @udp_end4 drop"));
+        assert!(s.contains("add rule inet rustwarden udp_end_in ip daddr . udp dport . ip saddr . udp sport @udp_end4 drop"));
+        assert!(s.ends_with("add element inet rustwarden udp_end4 { 10.0.0.2 . 40000 . 1.1.1.1 . 443 timeout 60s }\n"));
+        assert!(!s.contains("flush ruleset") && !s.contains("delete"));
+        let v6 = udp_end_script(addr("[2001:db8::2]:5000"), addr("[2001:db8::9]:443")).unwrap();
+        assert!(v6.contains("add element inet rustwarden udp_end6 { 2001:db8::2 . 5000 . 2001:db8::9 . 443 timeout 60s }"));
+        assert!(udp_end_script(addr("10.0.0.2:1"), addr("[2001:db8::9]:443")).is_err());
+    }
+
+    #[test]
+    fn udp_flows_are_listed_with_their_program_and_without_chatter() {
+        let mut owners = Owners::default();
+        owners.add(UDP, addr("10.0.0.2:40000"), addr("1.1.1.1:443"), 42);
+        owners.add(UDP, addr("10.0.0.2:5353"), addr("224.0.0.251:5353"), 43);
+        owners.add(TCP, addr("10.0.0.2:40001"), addr("1.1.1.1:443"), 44);
+        let flows = [
+            ct(1, UDP, "10.0.0.2:40000", "1.1.1.1:443", 100, 9000),
+            ct(2, UDP, "10.0.0.2:5353", "224.0.0.251:5353", 1, 1),
+            ct(3, TCP, "10.0.0.2:40001", "1.1.1.1:443", 1, 1),
+            ct(4, UDP, "10.0.0.2:1", "9.9.9.9:53", 1, 1),
+        ];
+        assert_eq!(udp_flows(&flows, &owners), vec![UdpFlow { pid: 42, local: addr("10.0.0.2:40000"), remote: addr("1.1.1.1:443"), bytes: (9000, 100) }]);
     }
 
     #[test]

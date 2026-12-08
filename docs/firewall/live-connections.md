@@ -33,11 +33,18 @@ Every TCP connection open right now, with the program that owns it.
 
 Byte counts and both buttons need administrator rights.
 
+## UDP flows
+
+UDP flows (QUIC, voice, games) are listed with the state **UDP**. Because UDP has no connection to close, **End** on a UDP flow drops its packets in both directions for **60 seconds**; a program that keeps trying after that gets through again unless a rule blocks it.
+
+- **Windows:** they come from the driver, so they are listed only with [Driver mode](../driver-mode.md) on and the driver installed.
+- **Linux:** RustWarden's service reads them from the kernel's connection tracking, so they are always listed, with their bytes received and sent, and need no driver. Loopback, multicast and broadcast traffic (discovery chatter) is left out. The 60-second drop is an nftables set entry in RustWarden's own table that expires by itself.
+
 ## Driver mode extras
 
 With [Driver mode](../driver-mode.md) on and the driver installed:
 
-- **UDP flows** (QUIC, voice, games) seen by the driver are listed too. Because UDP has no connection to close, **End** on a UDP flow drops its packets for **60 seconds**.
+- **UDP flows** (see [UDP flows](#udp-flows)).
 - **Packet capture.** Right-click a TCP connection and choose **Capture this connection to a .pcap file**. The driver copies that connection's packets, without holding any back, into a `.pcap` file that Wireshark can open, saved in the `captures` folder in RustWarden's data folder. A banner above the table shows the packet count and a **Stop** button. A capture also stops by itself at **50 MB or 5 minutes**. Encrypted connections stay encrypted in the file, because it holds the traffic as it crosses this PC.
 - **More host names.** The driver reads the server name of new HTTPS connections (SNI) and DNS answers, so more rows show a name instead of a bare IP. See [Driver mode](../driver-mode.md#host-names).
 

@@ -304,10 +304,24 @@ fn mark_open_connections(limits: &Limits, programs: &[String]) {
     }
 }
 
-/// Ends one connection the window named.
+fn address(params: &Value, key: &str) -> Result<std::net::SocketAddr, String> {
+    serde_json::from_value::<std::net::SocketAddr>(params[key].clone()).map_err(|_| format!("'{key}' is missing"))
+}
+
+/// Ends one connection the window named: a TCP one is closed, a UDP flow has its packets dropped for a minute.
 fn kill_connection(params: &Value) -> Result<Value, String> {
-    let address = |key: &str| serde_json::from_value::<std::net::SocketAddr>(params[key].clone()).map_err(|_| format!("'{key}' is missing"));
-    crate::sys::conns::destroy(address("local")?, address("remote")?).map(|()| Value::Null)
+    let (local, remote) = (address(params, "local")?, address(params, "remote")?);
+    if params["proto"].as_u64() == Some(u64::from(conntrack::UDP)) {
+        return conntrack::end_udp(local, remote).map(|()| Value::Null);
+    }
+    crate::sys::conns::destroy(local, remote).map(|()| Value::Null)
+}
+
+/// The UDP flows programs on this machine have open, for Live Connections (the window can't read connection tracking).
+fn udp_flows() -> Result<Value, String> {
+    let flows = conntrack::dump()?;
+    let owners = conntrack::Owners::read_within(Duration::from_secs(1));
+    serde_json::to_value(conntrack::udp_flows(&flows, &owners)).map_err(|e| e.to_string())
 }
 
 /// The rules, shared by the requests that edit them and the thread that applies them to new connections.
@@ -612,6 +626,7 @@ pub fn run() -> i32 {
     let net_rules = crate::sys::netrules::NetRules::default();
     let handler: Handler = Arc::new(move |method, params| match method {
         "conn.kill" => kill_connection(params),
+        "conn.udp" => udp_flows(),
         m if m.starts_with("fw.") => firewall.call(m, params),
         m if m.starts_with("net.") => net_rules.call(m, params),
         m if m.starts_with("qos.") => firewall.limit(m, params),

@@ -830,6 +830,15 @@ impl Backend for LiveBackend {
                 }
             })
             .collect();
+        // Linux's service lists UDP flows from connection tracking, with no driver (Windows has none to give here).
+        for (pid, local, remote, bytes) in crate::sys::conns::udp_flows() {
+            let app = names.entry(pid).or_insert_with(|| crate::sys::apps::pid_path(pid).and_then(|p| p.rsplit(['\\', '/']).next().map(str::to_owned)).unwrap_or_else(|| format!("PID {pid}"))).clone();
+            let country = match self.place_of(&remote.ip().to_string()) {
+                geo::Place::Unknown => None,
+                p => Some(p.country()),
+            };
+            out.push(LiveConn { pid, app, state: "UDP".into(), local, remote, host: hostnames.get(&remote.ip()).cloned().unwrap_or_default(), bytes, killable: true, country, since: None });
+        }
         // UDP flows come from the driver's flow events, so they appear only with the driver installed and in use.
         if self.shared.settings().app_mode == crate::settings::AppMode::Driver && crate::driver::ready() {
             for (pid, local, remote) in self.sniffer.udp_flows() {
@@ -851,6 +860,10 @@ impl Backend for LiveBackend {
             return Err("Ending a connection needs administrator rights. Use \"Restart as administrator\".".into());
         }
         if c.state == "UDP" {
+            if crate::sys::conns::ENDS_UDP {
+                crate::sys::conns::end_udp(c.local, c.remote)?;
+                return Ok(format!("Blocked the UDP flow between {} and {} for 60 seconds.", c.local, c.remote));
+            }
             return sniff::kill_udp(c.local, c.remote);
         }
         let state = crate::sys::conns::TcpState::Established;

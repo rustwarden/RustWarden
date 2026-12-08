@@ -61,7 +61,7 @@ These are hidden on Linux rather than shown and failing.
 
 | Windows feature | On Linux |
 |---|---|
-| Driver mode and its driver | Not needed. Download limits, host names, block by domain, forced DNS, QUIC fallback, packet capture and the network watch alerts work without it. |
+| Driver mode and its driver | Not needed. Download limits, host names, block by domain, forced DNS, QUIC fallback, packet capture, UDP flows in Live Connections and the network watch alerts work without it. |
 | Simulating a bad connection (added delay and packet loss) | Not available. |
 | Line speed settings for limit priorities | Not available. A priority only marks packets for routers that honour it. |
 | Block Windows components | Windows only. |
@@ -74,7 +74,7 @@ These are hidden on Linux rather than shown and failing.
 
 - A refused connection waits until it times out instead of failing straight away.
 - Bandwidth limits drop packets that go over the rate, so the program slows down to it.
-- Live Connections lists TCP connections only.
+- Live Connections lists UDP flows (QUIC, calls, games) without any driver: the service reads them from connection tracking, with their bytes. **End** on one drops its packets for 60 seconds, as on Windows.
 - Popups also appear in the dock while they are open.
 - The tray icon opens its menu on any click.
 - Blocking by domain and forced DNS last while RustWarden is running.

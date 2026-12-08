@@ -275,6 +275,8 @@ impl RustWarden {
                         if cfg!(windows) { "Windows can only end established IPv4 connections. Block the address instead." } else { "This connection can't be ended. Block the address instead." }
                     } else if !may_act {
                         no_admin
+                    } else if c.state == "UDP" {
+                        "Drop this UDP flow's packets for 60 seconds (UDP has no connection to close)"
                     } else {
                         "End this connection"
                     };

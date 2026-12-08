@@ -1129,6 +1129,9 @@ impl Backend for MockBackend {
             return Err("Windows can only end established IPv4 connections.".into());
         }
         DEMO_KILLED.lock().unwrap_or_else(|e| e.into_inner()).push(c.remote.to_string());
+        if c.state == "UDP" {
+            return Ok(format!("Blocked the UDP flow between {} and {} for 60 seconds (demo).", c.local, c.remote));
+        }
         Ok(format!("Ended the connection from {} to {} (demo).", c.app, c.remote))
     }
 

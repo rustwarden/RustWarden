@@ -278,6 +278,40 @@ pub fn kill(r: &ConnRow) -> Result<(), String> {
     crate::daemon::request(std::path::Path::new(crate::daemon::CLIENT_SOCKET), "conn.kill", params).map(|_| ())
 }
 
+/// One UDP flow: (pid, local, remote, (received, sent) bytes when known).
+pub type UdpFlowRow = (u32, SocketAddr, SocketAddr, Option<(u64, u64)>);
+
+/// UDP flows with their program: (pid, local, remote, (received, sent) bytes), from the service, which reads connection
+/// tracking. None when the service can't be asked.
+pub fn udp_flows() -> Vec<UdpFlowRow> {
+    #[derive(serde::Deserialize)]
+    struct Flow {
+        pid: u32,
+        local: SocketAddr,
+        remote: SocketAddr,
+        bytes: (u64, u64),
+    }
+    if !super::firewall::available() {
+        return Vec::new();
+    }
+    crate::daemon::request(std::path::Path::new(crate::daemon::CLIENT_SOCKET), "conn.udp", serde_json::json!({}))
+        .ok()
+        .and_then(|v| serde_json::from_value::<Vec<Flow>>(v).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|f| (f.pid, f.local, f.remote, Some(f.bytes)))
+        .collect()
+}
+
+/// Whether [`end_udp`] can end a UDP flow: the service does it, with no driver.
+pub const ENDS_UDP: bool = true;
+
+/// Drops the UDP flow `local` <-> `remote` for a minute (UDP has no connection to close), through the service.
+pub fn end_udp(local: SocketAddr, remote: SocketAddr) -> Result<(), String> {
+    let params = serde_json::json!({ "proto": 17, "local": local, "remote": remote });
+    crate::daemon::request(std::path::Path::new(crate::daemon::CLIENT_SOCKET), "conn.kill", params).map(|_| ())
+}
+
 const SOCK_DESTROY: u16 = 21;
 
 /// The kernel's request to close one socket: a netlink header and an `inet_diag_req_v2` naming it.
