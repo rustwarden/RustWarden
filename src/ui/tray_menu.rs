@@ -173,7 +173,10 @@ impl RustWarden {
             + if snap.prompt_open { PROMPT_FOR.len() } else { 0 }
             + if snap.themes_open { 3 } else { 0 }
             + if snap.protect_open { FirewallMode::ALL.len() + 1 } else { 0 };
-        let size = vec2(WIDTH, MENU_ROW_H * rows as f32 + MENU_SEP_H * 3.0 + PAD * 2.0) * z;
+        // Wide enough for the longest "Prompt for" or "Auto-allow new" value, so the label and value never run together.
+        let measure = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
+        let width = WIDTH.max(crate::widgets::mode_menu_width(&measure) + PAD * 2.0);
+        let size = vec2(width, MENU_ROW_H * rows as f32 + MENU_SEP_H * 3.0 + PAD * 2.0) * z;
         menu.shared.lock().unwrap_or_else(|e| e.into_inner()).snap = snap;
 
         // Hangs above the click, clear of the taskbar: kept inside the work area (screen minus taskbar).

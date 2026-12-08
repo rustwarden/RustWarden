@@ -387,7 +387,6 @@ pub fn auto_allow_label(mins: u32) -> String {
     if mins == 0 { "Off".into() } else { format!("{mins} minutes") }
 }
 
-/// "12 min left" for an auto-allow window ending at `until` (unix time), rounded up.
 #[cfg(test)]
 mod auto_allow_tests {
     use super::*;
@@ -399,8 +398,23 @@ mod auto_allow_tests {
         assert_eq!(auto_allow_left(1000 + 61, 1000), "2 min left");
         assert_eq!(auto_allow_left(1000, 2000), "0 min left");
     }
+
+    #[test]
+    fn the_mode_menu_is_sized_for_every_value_its_rows_can_show() {
+        let rows = mode_menu_rows();
+        assert!(rows[0].1.contains(&"30 minutes".to_owned()) && rows[0].1.contains(&"Always".to_owned()));
+        assert!(rows[1].1.contains(&"30 min left".to_owned()) && rows[1].1.contains(&"Off".to_owned()));
+    }
 }
 
+/// The rows the firewall mode menus show with a changing value beside them ("Prompt for", "Auto-allow new"), each
+/// with every value it can take, so a menu can be made wide enough for the longest.
+pub fn mode_menu_rows() -> [(&'static str, Vec<String>); 2] {
+    let longest_auto = AUTO_ALLOW_FOR.iter().max().copied().unwrap_or(0);
+    [("Prompt for", PROMPT_FOR.iter().map(|m| prompt_for_label(*m)).collect()), ("Auto-allow new", vec![auto_allow_label(0), auto_allow_left(i64::from(longest_auto) * 60, 0)])]
+}
+
+/// "12 min left" for an auto-allow window ending at `until` (unix time), rounded up.
 pub fn auto_allow_left(until: i64, now: i64) -> String {
     format!("{} min left", ((until - now).max(0) + 59) / 60)
 }

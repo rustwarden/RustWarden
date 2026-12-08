@@ -702,6 +702,23 @@ pub fn brand_menu_row(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     menu_row_tinted(ui, Some(icon), label, "", false, true, Some(theme::brand_orange()))
 }
 
+/// Space between a `menu_row`'s label and its value.
+const MENU_ROW_GAP: f32 = 16.0;
+
+/// The width a `menu_row` needs to show `label` and `value` whole, side by side. Menus holding rows whose value
+/// changes (a countdown, a chosen length) size themselves with it, so nothing is cut short.
+pub fn menu_row_width(p: &Painter, label: &str, value: &str, chevron: bool) -> f32 {
+    let width = |s: &str, size: f32| p.layout_no_wrap(s.to_owned(), theme::font(size), theme::text()).size().x;
+    let value = if value.is_empty() { 0.0 } else { MENU_ROW_GAP + width(value, 14.0) };
+    54.0 + width(label, 15.0) + value + 14.0 + if chevron { 24.0 } else { 0.0 }
+}
+
+/// The width the firewall mode menus (Firewall tab, tray) need for their "Prompt for" and "Auto-allow new" rows with
+/// the longest value either can show.
+pub fn mode_menu_width(p: &Painter) -> f32 {
+    crate::data::mode_menu_rows().iter().flat_map(|(label, values)| values.iter().map(move |v| menu_row_width(p, label, v, true))).fold(0.0, f32::max)
+}
+
 fn menu_row_tinted(ui: &mut Ui, icon: Option<Icon>, label: &str, value: &str, chevron: bool, enabled: bool, brand: Option<Color32>) -> Response {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), MENU_ROW_H), sense);
@@ -713,15 +730,21 @@ fn menu_row_tinted(ui: &mut Ui, icon: Option<Icon>, label: &str, value: &str, ch
     if let Some(icon) = icon {
         icons::paint(p, icon, Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(20.0, 20.0)), brand.unwrap_or(ink));
     }
-    p.text(pos2(rect.left() + 54.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(15.0), ink);
     let mut right = rect.right() - 14.0;
     if chevron {
         icons::paint(p, Icon::ChevronRight, Rect::from_center_size(pos2(right - 6.0, rect.center().y), vec2(14.0, 14.0)), theme::text_dim());
         right -= 24.0;
     }
-    if !value.is_empty() {
-        p.text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, value, theme::font(14.0), theme::text_dim());
-    }
+    // The value is the row's state ("12 min left"), so it is kept whole and the label gives way if they would meet.
+    let label_end = if value.is_empty() {
+        right
+    } else {
+        let value = p.text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, value, theme::font(14.0), theme::text_dim());
+        value.left() - MENU_ROW_GAP
+    };
+    let font = theme::font(15.0);
+    let label = fit_text(p, label, &font, label_end - (rect.left() + 54.0));
+    p.text(pos2(rect.left() + 54.0, rect.center().y), Align2::LEFT_CENTER, label, font, ink);
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 

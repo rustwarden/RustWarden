@@ -63,48 +63,51 @@ impl RustWarden {
                 ui.put(Rect::from_center_size(pos2(resp.rect.right() - 42.0, resp.rect.center().y), vec2(16.0, 16.0)), egui::Spinner::new());
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
-            egui::Popup::menu(&resp).width(resp.rect.width().max(220.0)).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                for m in FirewallMode::ALL {
-                    if widgets::check_item(ui, current == Some(m), m.label()).clicked() {
-                        picked = Some(Some(m));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if widgets::check_item(ui, current.is_none(), "Disabled").clicked() {
-                    picked = Some(None);
-                    ui.close();
-                }
-                ui.separator();
-                // A slide-out like the tray menu's: the length stays hidden until the row is clicked.
-                let open_id = egui::Id::NULL.with("prompt_for_open");
-                let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-                if widgets::menu_row(ui, None, "Prompt for", &prompt_for_label(self.settings.prompt_minutes), true, true).clicked() {
-                    ui.data_mut(|d| d.insert_temp(open_id, !open));
-                }
-                for m in PROMPT_FOR.into_iter().filter(|_| open) {
-                    if widgets::check_item(ui, self.settings.prompt_minutes == m, &prompt_for_label(m)).clicked() {
-                        prompt_pick = Some(m);
-                        ui.close();
-                    }
-                }
-                // Only meaningful while Prompt is on, so it isn't shown otherwise.
-                if current == Some(FirewallMode::AskToConnect) {
-                    let auto_id = egui::Id::NULL.with("auto_allow_open");
-                    let auto_open = ui.data(|d| d.get_temp::<bool>(auto_id)).unwrap_or(false);
-                    let now = crate::clock::now_unix();
-                    let status = self.auto_allow_active().map_or("Off".to_owned(), |u| crate::data::auto_allow_left(u, now));
-                    if widgets::menu_row(ui, None, "Auto-allow new", &status, true, true).clicked() {
-                        ui.data_mut(|d| d.insert_temp(auto_id, !auto_open));
-                    }
-                    for m in crate::data::AUTO_ALLOW_FOR.into_iter().filter(|_| auto_open) {
-                        if widgets::check_item(ui, m == 0 && self.auto_allow_active().is_none(), &crate::data::auto_allow_label(m)).clicked() {
-                            auto_pick = Some(m);
+            egui::Popup::menu(&resp)
+                .width(resp.rect.width().max(220.0).max(widgets::mode_menu_width(ui.painter()) + ui.spacing().menu_margin.sum().x + 8.0))
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    for m in FirewallMode::ALL {
+                        if widgets::check_item(ui, current == Some(m), m.label()).clicked() {
+                            picked = Some(Some(m));
                             ui.close();
                         }
                     }
-                }
-            });
+                    ui.separator();
+                    if widgets::check_item(ui, current.is_none(), "Disabled").clicked() {
+                        picked = Some(None);
+                        ui.close();
+                    }
+                    ui.separator();
+                    // A slide-out like the tray menu's: the length stays hidden until the row is clicked.
+                    let open_id = egui::Id::NULL.with("prompt_for_open");
+                    let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+                    if widgets::menu_row(ui, None, "Prompt for", &prompt_for_label(self.settings.prompt_minutes), true, true).clicked() {
+                        ui.data_mut(|d| d.insert_temp(open_id, !open));
+                    }
+                    for m in PROMPT_FOR.into_iter().filter(|_| open) {
+                        if widgets::check_item(ui, self.settings.prompt_minutes == m, &prompt_for_label(m)).clicked() {
+                            prompt_pick = Some(m);
+                            ui.close();
+                        }
+                    }
+                    // Only meaningful while Prompt is on, so it isn't shown otherwise.
+                    if current == Some(FirewallMode::AskToConnect) {
+                        let auto_id = egui::Id::NULL.with("auto_allow_open");
+                        let auto_open = ui.data(|d| d.get_temp::<bool>(auto_id)).unwrap_or(false);
+                        let now = crate::clock::now_unix();
+                        let status = self.auto_allow_active().map_or("Off".to_owned(), |u| crate::data::auto_allow_left(u, now));
+                        if widgets::menu_row(ui, None, "Auto-allow new", &status, true, true).clicked() {
+                            ui.data_mut(|d| d.insert_temp(auto_id, !auto_open));
+                        }
+                        for m in crate::data::AUTO_ALLOW_FOR.into_iter().filter(|_| auto_open) {
+                            if widgets::check_item(ui, m == 0 && self.auto_allow_active().is_none(), &crate::data::auto_allow_label(m)).clicked() {
+                                auto_pick = Some(m);
+                                ui.close();
+                            }
+                        }
+                    }
+                });
         });
         if let Some(m) = prompt_pick {
             self.set_prompt_minutes(m);
