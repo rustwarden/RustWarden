@@ -64,7 +64,7 @@ Each row is one program. The columns are:
 | **Outgoing** | Allow or block connections *from* this program. |
 | **Local** | A separate Allow / Block for private, link-local and multicast traffic (your own network). |
 | **Version** | The file version. |
-| **Hosts** | The most recent remote host with its country flag and company, and a **+N more** chip that lists the others. "No connections recently" means the program has been quiet. |
+| **Hosts** | The most recent remote host with its country flag and company, and a **+N more** chip that lists the others. "No connections recently" means the program has been quiet; for a blocked program it shows how many connections were [blocked](#block-counts) in the last 7 days instead. |
 | **VirusTotal** | The detection score, for example `0/72` in green or `3/72` in red. Click it to open the VirusTotal page. See [VirusTotal](../protection/virustotal.md). |
 | **Traffic** | Recent traffic. |
 
@@ -75,6 +75,12 @@ Each row is one program. The columns are:
 **Windows services.** Services that have their own identity can be blocked on their own, in either direction. Core services (RPC, DHCP, DNS Client, the firewall itself and similar) are locked, and a shared `svchost.exe` host can't be blocked as a whole.
 
 **Steady rows.** The row under your mouse pointer stays where it is while you hover. New programs and re-sorting happen around it, so a click never lands on a different program.
+
+### Block counts
+
+Every connection the firewall refuses is counted against its program, by the hour, and kept with the rest of the history. A program you have blocked shows **Blocked 12 times in 7 days** in the Hosts column (or "Nothing blocked in 7 days" when nothing has tried), so you can tell a rule that is doing work from one that never fires. The Block chip's hover text and the app info popup (**Blocked** line) show the same count.
+
+The counts come from the same feed as the Prompt popups and the blocked-connection log: on Windows that needs RustWarden running as administrator, and on Linux it covers the outgoing connections RustWarden's service refuses. Demo mode shows sample counts. Clearing the history clears the counts.
 
 ### Block after N minutes
 

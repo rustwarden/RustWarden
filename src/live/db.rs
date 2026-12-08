@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS dns_log (
 CREATE INDEX IF NOT EXISTS dns_log_ts ON dns_log (ts);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS blocked (ts INTEGER NOT NULL, remote TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (ts, remote)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS blocked_app (ts INTEGER NOT NULL, app TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (ts, app)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS baseline_item (
     app_id INTEGER NOT NULL, dim TEXT NOT NULL, val TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
     state INTEGER NOT NULL, alerted INTEGER NOT NULL DEFAULT 0, alert_id INTEGER,
@@ -315,6 +316,7 @@ impl Db {
         self.conn.execute("DELETE FROM hostnames WHERE seen < ?1", params![now - i64::from(retention_days) * 86_400])?;
         self.conn.execute("DELETE FROM app_hostnames WHERE seen < ?1", params![now - i64::from(retention_days) * 86_400])?;
         self.conn.execute("DELETE FROM blocked WHERE ts < ?1", params![now - i64::from(retention_days) * 86_400])?;
+        self.conn.execute("DELETE FROM blocked_app WHERE ts < ?1", params![now - i64::from(retention_days) * 86_400])?;
         Ok(())
     }
 
@@ -328,6 +330,24 @@ impl Db {
             }
         }
         tx.commit()
+    }
+
+    /// Adds blocked connection attempts per program, `(hour, program key) -> attempts`: the Firewall tab's rule hit counts.
+    pub fn add_blocked_apps(&mut self, rows: &std::collections::HashMap<(i64, String), u32>) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached("INSERT INTO blocked_app (ts, app, n) VALUES (?1,?2,?3) ON CONFLICT(ts, app) DO UPDATE SET n = n + excluded.n")?;
+            for ((ts, app), n) in rows {
+                stmt.execute(params![ts, app, n])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Blocked attempts per program key since `t0`.
+    pub fn blocked_by_app(&self, t0: i64) -> rusqlite::Result<std::collections::HashMap<String, u32>> {
+        let mut stmt = self.conn.prepare_cached("SELECT app, SUM(n) FROM blocked_app WHERE ts >= ?1 GROUP BY app")?;
+        stmt.query_map(params![t0], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
     }
 
     /// Blocked attempts per remote address in `[t0, t1)`.
@@ -377,6 +397,7 @@ impl Db {
     pub fn clear_traffic(&self) -> rusqlite::Result<()> {
         self.conn.execute("DELETE FROM traffic", [])?;
         self.conn.execute("DELETE FROM blocked", [])?;
+        self.conn.execute("DELETE FROM blocked_app", [])?;
         Ok(())
     }
 
@@ -1058,6 +1079,23 @@ mod tests {
         assert_eq!(db.series(Scale::S600, 0, i64::MAX).unwrap().len(), 2);
         db.clear_traffic().unwrap();
         assert!(db.series(Scale::S600, 0, i64::MAX).unwrap().is_empty());
+    }
+
+    #[test]
+    fn blocked_attempts_per_program_add_up_prune_and_clear() {
+        let mut db = Db::memory();
+        let rows = |hour: i64, n| std::collections::HashMap::from([((hour, "c:\\games\\game.exe".to_owned()), n), ((hour, "/usr/bin/x".to_owned()), 1)]);
+        db.add_blocked_apps(&rows(3600, 2)).unwrap();
+        db.add_blocked_apps(&rows(3600, 3)).unwrap();
+        db.add_blocked_apps(&rows(7200, 4)).unwrap();
+        let all = db.blocked_by_app(0).unwrap();
+        assert_eq!((all["c:\\games\\game.exe"], all["/usr/bin/x"]), (9, 3));
+        assert_eq!(db.blocked_by_app(7200).unwrap()["c:\\games\\game.exe"], 4);
+        db.prune(7200 + 31 * 86_400, 30).unwrap();
+        assert!(db.blocked_by_app(0).unwrap().is_empty());
+        db.add_blocked_apps(&rows(3600, 1)).unwrap();
+        db.clear_traffic().unwrap();
+        assert!(db.blocked_by_app(0).unwrap().is_empty());
     }
 
     #[test]

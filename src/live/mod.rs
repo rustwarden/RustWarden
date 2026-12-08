@@ -549,6 +549,8 @@ impl Backend for LiveBackend {
         let ask = self.shared.state().fw.ask_active;
         let undecided = |key: &str| ask && !rules.iter().any(|r| firewall::row_key(&r.program, &r.service) == key && !r.name.starts_with("RustWarden block-all"));
         let thirty_days = 30 * 86_400;
+        // Refused attempts are seen wherever the blocked-connection feed runs (see `ask::run`).
+        let hits = (!(crate::sys::CAN_ELEVATE && !self.shared.elevated)).then(|| self.with_db(|db| db.blocked_by_app(now - crate::data::HIT_DAYS * 86_400)));
 
         let hidden = self.hidden_keys();
         let removed = self.with_db(|db| Ok(firewall::removed_apps(db)));
@@ -624,6 +626,7 @@ impl Backend for LiveBackend {
                 pids: if a.service.is_empty() { running.iter().filter(|(_, p)| *p == a.key).map(|(pid, _)| *pid).collect() } else { traffic.service_pids.get(&a.key).cloned().unwrap_or_default() },
                 service: a.service.clone(),
                 parent: traffic.app_parents.get(&a.id).cloned().unwrap_or_default(),
+                blocked_week: hits.as_ref().map(|h| h.get(&a.key).copied().unwrap_or(0)),
             });
         }
         out.sort_by(|a, b| {

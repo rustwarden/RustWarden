@@ -395,6 +395,8 @@ fn demo_apps() -> Vec<FirewallApp> {
         pids: (0..(seed % 4 + 1) as u32).map(|i| 30_000 + seed as u32 * 100 + i * 37).collect(),
         service: String::new(),
         parent: "explorer.exe".into(),
+        // Made-up hit counts; every fifth app's block caught nothing, as an unneeded rule would.
+        blocked_week: Some((seed * 37 % 5) as u32 * seed as u32 * 11),
     };
     // A row for one Windows service inside svchost.exe, started by services.exe. Keyed and locked the way Live mode keys them.
     let service = |mut a: FirewallApp, short: &str| {

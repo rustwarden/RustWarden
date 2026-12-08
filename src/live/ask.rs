@@ -32,6 +32,17 @@ fn count(pending: &mut HashMap<(i64, String), u32>, remote: IpAddr) {
     }
 }
 
+/// Counts a blocked attempt for its program, by the hour, for the Firewall tab's rule hit counts. Attempts whose
+/// program can't be named (Windows' kernel pings, an unknown Linux socket) count for no program.
+fn count_app(pending: &mut HashMap<(i64, String), u32>, b: &Blocked) {
+    if is_noise(b.remote) || b.app.is_empty() {
+        return;
+    }
+    if let Some(path) = wfp::dos_path(&b.app) {
+        *pending.entry((crate::clock::now_unix() / 3600 * 3600, super::apps::key_for_path(&path))).or_default() += 1;
+    }
+}
+
 /// A TCP/UDP packet dropped as "System" is what the firewall does to the driver engine's own packets when nothing allows them;
 /// the engine watches the count and shuts itself off.
 fn note_engine_drop(b: &Blocked) {
@@ -64,6 +75,7 @@ pub fn run(shared: Arc<Shared>, fw: Arc<FwController>) {
     // Every blocked attempt feeds the map's blocked layer, whatever the firewall mode; written in batches.
     let mut db = shared.open_db().ok();
     let mut pending: HashMap<(i64, String), u32> = HashMap::new();
+    let mut pending_apps: HashMap<(i64, String), u32> = HashMap::new();
     let mut flushed = Instant::now();
     let mut caught_up = false;
     while !shared.stopping() {
@@ -73,6 +85,7 @@ pub fn run(shared: Arc<Shared>, fw: Arc<FwController>) {
         }
         if let Ok(b) = &event {
             count(&mut pending, b.remote);
+            count_app(&mut pending_apps, b);
             note_engine_drop(b);
         }
         if flushed.elapsed() >= Duration::from_secs(2) {
@@ -81,6 +94,11 @@ pub fn run(shared: Arc<Shared>, fw: Arc<FwController>) {
                 && db.add_blocked(&pending).is_ok()
             {
                 pending.clear();
+            }
+            if let (Some(db), false) = (db.as_mut(), pending_apps.is_empty())
+                && db.add_blocked_apps(&pending_apps).is_ok()
+            {
+                pending_apps.clear();
             }
         }
         let (active, reset) = {
@@ -94,6 +112,7 @@ pub fn run(shared: Arc<Shared>, fw: Arc<FwController>) {
             seen.clear();
             while let Ok(b) = rx.try_recv() {
                 count(&mut pending, b.remote);
+                count_app(&mut pending_apps, &b);
                 note_engine_drop(&b);
             }
             continue;

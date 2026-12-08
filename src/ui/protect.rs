@@ -382,7 +382,11 @@ impl RustWarden {
                                     "Part of the system: always allowed, and its rules can't be changed here"
                                 })
                             } else {
-                                resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                match crate::data::block_hits_text(app).filter(|_| verdict == Verdict::Blocked) {
+                                    Some(hits) => resp.on_hover_text(hits),
+                                    None => resp,
+                                }
                             };
                             let dim = |c: Color32, f: f32| if firewall_on { c } else { c.gamma_multiply(f) };
                             widgets::shadowed_pill(&p, chip, dim(theme::ctl(), 0.6));
@@ -435,7 +439,15 @@ impl RustWarden {
                         widgets::text_fit(&p, pos2(col(4) + 14.0, cy), Align2::LEFT_CENTER, &app.version, theme::font(14.5), theme::text(), col(5) - col(4) - 22.0);
                         let hx = col(5) + 12.0;
                         if app.host.is_empty() {
-                            p.text(pos2(hx, cy), Align2::LEFT_CENTER, "No connections recently", theme::font(13.5), theme::text_faint());
+                            // A blocked program has no connections to show: say what its block did instead, so a rule that
+                            // catches nothing stands out.
+                            let hits = crate::data::block_hits_text(app);
+                            let quiet = app.blocked_week == Some(0);
+                            let (text, color) = match &hits {
+                                Some(t) => (t.as_str(), if quiet { theme::text_dim() } else { theme::orange() }),
+                                None => ("No connections recently", theme::text_faint()),
+                            };
+                            widgets::text_fit(&p, pos2(hx, cy), Align2::LEFT_CENTER, text, theme::font(13.5), color, col(6) - hx - 8.0);
                         } else {
                             icons::flag(&p, app.host_country, Rect::from_center_size(pos2(hx + 11.0, cy), vec2(22.0, 16.0)));
                         }
@@ -690,6 +702,9 @@ impl RustWarden {
                             facts.push(("Started by", app.parent.clone(), theme::text()));
                         }
                         facts.push(("VirusTotal", vt_text, vt_color));
+                        if let Some(hits) = crate::data::block_hits_text(&app) {
+                            facts.push(("Blocked", hits, theme::text()));
+                        }
                         if let Some((due, what)) = &countdown {
                             let text = format!("{what}, at {} ({})", crate::clock::fmt_time_lower(*due), crate::clock::in_words(*due - crate::clock::now_unix()));
                             facts.push(("Blocks", text, theme::orange()));

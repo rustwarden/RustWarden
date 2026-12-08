@@ -293,6 +293,24 @@ pub struct FirewallApp {
     pub service: String,
     /// File name of the process that started this program; empty when unknown.
     pub parent: String,
+    /// Connection attempts the firewall refused for this program in the last 7 days ([`HIT_DAYS`]); `None` where
+    /// RustWarden can't see refused attempts (Windows without administrator rights).
+    pub blocked_week: Option<u32>,
+}
+
+/// The days the Firewall tab's rule hit counts cover.
+pub const HIT_DAYS: i64 = 7;
+
+/// What a program's block has done lately, for the Firewall tab: "Blocked 42 times in 7 days", or that it blocked
+/// nothing, which marks a rule that may no longer be needed. `None` when the program has no block or nothing is known.
+pub fn block_hits_text(app: &FirewallApp) -> Option<String> {
+    let has_block = app.inbound == Verdict::Blocked || app.outbound == Verdict::Blocked;
+    match (has_block, app.blocked_week?) {
+        (false, _) => None,
+        (true, 0) => Some(format!("Nothing blocked in {HIT_DAYS} days")),
+        (true, 1) => Some(format!("Blocked once in {HIT_DAYS} days")),
+        (true, n) => Some(format!("Blocked {n} times in {HIT_DAYS} days")),
+    }
 }
 
 impl FirewallApp {
@@ -324,6 +342,7 @@ impl FirewallApp {
             pids: Vec::new(),
             service: String::new(),
             parent: String::new(),
+            blocked_week: None,
         }
     }
 }
@@ -385,6 +404,41 @@ pub const AUTO_ALLOW_FOR: [u32; 5] = [0, 5, 10, 15, 30];
 
 pub fn auto_allow_label(mins: u32) -> String {
     if mins == 0 { "Off".into() } else { format!("{mins} minutes") }
+}
+
+#[cfg(test)]
+mod block_hits_tests {
+    use super::*;
+
+    #[test]
+    fn a_block_says_how_often_it_caught_something() {
+        let alert = Alert {
+            id: 0,
+            app: "game.exe".into(),
+            icon: AppIcon::Generic,
+            text: String::new(),
+            target: String::new(),
+            country: None,
+            kind: String::new(),
+            time: String::new(),
+            day: String::new(),
+            ts: 0,
+            unread: false,
+            important: false,
+            anomaly: false,
+        };
+        let mut a = FirewallApp::from_alert(&alert);
+        a.blocked_week = Some(42);
+        assert_eq!(block_hits_text(&a), None, "nothing is blocked, so there's nothing to count");
+        a.outbound = Verdict::Blocked;
+        assert_eq!(block_hits_text(&a).as_deref(), Some("Blocked 42 times in 7 days"));
+        a.blocked_week = Some(1);
+        assert_eq!(block_hits_text(&a).as_deref(), Some("Blocked once in 7 days"));
+        a.blocked_week = Some(0);
+        assert_eq!(block_hits_text(&a).as_deref(), Some("Nothing blocked in 7 days"));
+        a.blocked_week = None;
+        assert_eq!(block_hits_text(&a), None, "unknown where refused attempts can't be seen");
+    }
 }
 
 #[cfg(test)]
