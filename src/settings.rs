@@ -1205,6 +1205,11 @@ impl Settings {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        // A screenshot run starts from made-up Demo settings (`shots::settings`); writing them would replace the
+        // real config.toml of whoever runs it, so its changes stay in memory.
+        if crate::shots::folder().is_some() {
+            return Ok(());
+        }
         if self.keep_file {
             return Err(std::io::Error::other("config.toml couldn't be read or backed up, so it isn't overwritten"));
         }
