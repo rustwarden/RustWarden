@@ -157,8 +157,16 @@ fn serve_connection(mut stream: UnixStream, hub: &Hub, handler: &Handler, allow:
         return;
     }
     let Ok(read_half) = stream.try_clone() else { return };
-    for line in BufReader::new(read_half).lines() {
-        let Ok(line) = line else { return };
+    let mut reader = BufReader::new(read_half);
+    loop {
+        let line = match read_request(&mut reader) {
+            Ok(Some(line)) => line,
+            Ok(None) | Err(_) => return,
+        };
+        if line.len() > MAX_REQUEST {
+            let _ = write_line(&mut stream, &Reply { id: 0, ok: false, result: Value::Null, error: Some("request too long".into()) });
+            return;
+        }
         let Ok(req) = serde_json::from_str::<Request>(&line) else {
             let _ = write_line(&mut stream, &Reply { id: 0, ok: false, result: Value::Null, error: Some("unreadable request".into()) });
             continue;
@@ -197,11 +205,42 @@ fn serve_connection(mut stream: UnixStream, hub: &Hub, handler: &Handler, allow:
     }
 }
 
-/// Accepts connections until the listener fails; each is served on its own thread.
+/// The longest request line read; a longer one ends the connection. Real requests are a few hundred bytes.
+const MAX_REQUEST: usize = 1 << 20;
+/// How many connections are served at once. The window keeps two or three open; more is a client gone wrong.
+const MAX_CLIENTS: usize = 64;
+
+/// One request line without its newline: `None` at the end of the stream. Reads at most one byte past
+/// [`MAX_REQUEST`], so a client that never sends a newline can't make the service hold an endless line.
+fn read_request(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut line = Vec::new();
+    let n = std::io::Read::take(&mut *reader, MAX_REQUEST as u64 + 1).read_until(b'\n', &mut line)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if line.last() == Some(&b'\n') {
+        line.pop();
+    }
+    String::from_utf8(line).map(Some).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not UTF-8"))
+}
+
+/// Accepts connections until the listener fails; each is served on its own thread, up to [`MAX_CLIENTS`] at once.
 pub fn serve(listener: UnixListener, hub: Arc<Hub>, handler: Handler, allow: fn(u32) -> bool) {
-    for conn in listener.incoming().flatten() {
-        let (hub, handler) = (hub.clone(), handler.clone());
-        let _ = std::thread::Builder::new().name("daemon-client".into()).spawn(move || serve_connection(conn, &hub, &handler, &allow));
+    let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for mut conn in listener.incoming().flatten() {
+        if open.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_CLIENTS {
+            open.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = write_line(&mut conn, &Reply { id: 0, ok: false, result: Value::Null, error: Some("too many connections".into()) });
+            continue;
+        }
+        let (hub, handler, done) = (hub.clone(), handler.clone(), open.clone());
+        let started = std::thread::Builder::new().name("daemon-client".into()).spawn(move || {
+            serve_connection(conn, &hub, &handler, &allow);
+            done.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        if started.is_err() {
+            open.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 }
 
@@ -585,6 +624,16 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_lines_are_read_one_at_a_time_and_an_endless_one_is_cut_short() {
+        let mut r = std::io::Cursor::new(b"{\"a\":1}\n{\"b\":2}".to_vec());
+        assert_eq!(read_request(&mut r).unwrap().as_deref(), Some("{\"a\":1}"));
+        assert_eq!(read_request(&mut r).unwrap().as_deref(), Some("{\"b\":2}"));
+        assert_eq!(read_request(&mut r).unwrap(), None);
+        let mut endless = std::io::Cursor::new(vec![b'x'; MAX_REQUEST * 2]);
+        assert_eq!(read_request(&mut endless).unwrap().map(|l| l.len()), Some(MAX_REQUEST + 1));
+    }
 
     fn temp_socket(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("rw-daemon-{name}-{}", std::process::id()));

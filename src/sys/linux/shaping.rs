@@ -58,6 +58,12 @@ impl Limits {
         write().map_err(|e| format!("Couldn't save the bandwidth limits: {e}"))
     }
 
+    /// Saves `next` and makes it the limits; on failure nothing changes.
+    fn replace(&mut self, next: Vec<Limit>) -> Result<(), String> {
+        let before = std::mem::replace(&mut self.limits, next);
+        self.save().inspect_err(|_| self.limits = before)
+    }
+
     /// The mark for a new connection of `program`; 0 when it has no limit.
     pub fn mark_of(&self, program: &str) -> u32 {
         self.limits.iter().find(|l| l.program == program).map_or(0, |l| l.mark)
@@ -101,25 +107,26 @@ impl Limits {
                     return Err("A DSCP value is at most 63".into());
                 }
                 let mut changed = vec![limit.program.clone()];
+                // Edited on a copy, kept only once saved, so a failed save leaves the limits as they were on disk.
+                let mut next = self.limits.clone();
                 // Replacing keeps the mark, so connections already marked stay under the limit.
-                let old = self.limits.iter().position(|l| l.name == limit.name).map(|i| self.limits.remove(i));
+                let old = next.iter().position(|l| l.name == limit.name).map(|i| next.remove(i));
                 limit.mark = match old {
                     Some(old) => {
                         changed.push(old.program);
                         old.mark
                     }
-                    None => (1..=0xffff).map(|n| MARK_BASE | n).find(|m| !self.limits.iter().any(|l| l.mark == *m)).ok_or("There are too many limits")?,
+                    None => (1..=0xffff).map(|n| MARK_BASE | n).find(|m| !next.iter().any(|l| l.mark == *m)).ok_or("There are too many limits")?,
                 };
-                self.limits.push(limit);
-                self.save()?;
+                next.push(limit);
+                self.replace(next)?;
                 changed.dedup();
                 Ok((Value::Null, changed))
             }
             "qos.remove" => {
                 let name = params["name"].as_str().ok_or("'name' is missing")?;
-                let (gone, kept): (Vec<Limit>, Vec<Limit>) = self.limits.drain(..).partition(|l| l.name == name);
-                self.limits = kept;
-                self.save()?;
+                let (gone, kept): (Vec<Limit>, Vec<Limit>) = self.limits.iter().cloned().partition(|l| l.name == name);
+                self.replace(kept)?;
                 Ok((Value::Null, gone.into_iter().map(|l| l.program).collect()))
             }
             other => Err(format!("unknown request '{other}'")),
@@ -139,6 +146,21 @@ mod tests {
 
     fn set(l: &mut Limits, name: &str, program: &str, up: u64, down: u64, dscp: Option<u8>) -> Result<(Value, Vec<String>), String> {
         l.call("qos.set", &json!({ "limit": { "name": name, "program": program, "up": up, "down": down, "dscp": dscp } }))
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_changes_nothing() {
+        let mut l = limits("unsaved");
+        set(&mut l, "a", "/usr/bin/a", 8_000_000, 0, None).unwrap();
+        // A path under a file can never be written.
+        let blocker = std::env::temp_dir().join(format!("rw-qos-blocker-{}", std::process::id()));
+        std::fs::write(&blocker, b"x").unwrap();
+        l.path = blocker.join("limits.json");
+        assert!(set(&mut l, "b", "/usr/bin/b", 1_000, 0, None).is_err());
+        assert!(set(&mut l, "a", "/usr/bin/other", 1_000, 0, None).is_err());
+        assert!(l.call("qos.remove", &json!({ "name": "a" })).is_err());
+        assert_eq!((l.mark_of("/usr/bin/a"), l.mark_of("/usr/bin/b"), l.mark_of("/usr/bin/other")), (0x5257_0001, 0, 0));
+        let _ = std::fs::remove_file(blocker);
     }
 
     #[test]
