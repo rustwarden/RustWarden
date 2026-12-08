@@ -262,6 +262,8 @@ pub struct AlertSwitches {
     pub data_plan: bool,
     pub away: bool,
     pub firewall_rules: bool,
+    /// The firewall is on but not enforcing (service down, Windows Firewall off).
+    pub firewall_health: bool,
     pub unlock: bool,
     pub threat: bool,
     pub dns_threat: bool,
@@ -303,6 +305,7 @@ impl Default for AlertSwitches {
             data_plan: false,
             away: false,
             firewall_rules: true,
+            firewall_health: true,
             unlock: false,
             threat: true,
             dns_threat: true,
@@ -1026,7 +1029,8 @@ impl Settings {
             // A new install starts with every alert off, so a new user isn't flooded; the wizard offers them.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut s = Self { quiet_alert_defaults: true, ..Self::default() };
-                for kind in crate::live::alerts::AlertKind::ALL {
+                // Except the firewall's own health: it only speaks when the firewall has stopped working, which a user must hear.
+                for kind in crate::live::alerts::AlertKind::ALL.into_iter().filter(|k| *k != crate::live::alerts::AlertKind::FirewallHealth) {
                     *kind.switch_mut(&mut s.alerts) = false;
                 }
                 s
@@ -1233,7 +1237,9 @@ mod tests {
     fn new_install_has_alerts_off_and_playground_reads_as_dev() {
         let dir = std::env::temp_dir().join("rustwarden-test-missing-config");
         let s = super::Settings::load_from(&dir.join("config.toml"));
-        assert!(crate::live::alerts::AlertKind::ALL.iter().all(|k| !k.enabled(&s.alerts)));
+        use crate::live::alerts::AlertKind;
+        // Every alert but the firewall's own health, which only speaks when the firewall stopped working.
+        assert!(AlertKind::ALL.iter().all(|k| k.enabled(&s.alerts) == (*k == AlertKind::FirewallHealth)));
         assert_eq!(s.wizard_seen, 0);
         let old = super::Settings::from_toml("update_channel = \"playground\"").unwrap();
         assert_eq!(old.update_channel, super::UpdateChannel::Dev);

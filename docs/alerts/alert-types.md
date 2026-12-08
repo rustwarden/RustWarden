@@ -87,6 +87,9 @@ A program was added to the Run keys or the Startup folders, so it starts with Wi
 ### New service monitor
 A new Windows service or driver was installed.
 
+### Firewall health
+The firewall is switched on in RustWarden but isn't enforcing its rules, so programs you blocked may be getting through. On Windows that means Windows Firewall was switched off or its rules can't be read; on Linux it means RustWarden's service stopped, or its firewall failed to start or stopped working. It is raised after 15 seconds, so the service restarting during an upgrade doesn't set it off, and a second alert says when the firewall is enforcing again. While it lasts, a warning also stays in the window's status bar. This alert stays on for new installs (where the others start off), since it only speaks when the firewall has stopped working.
+
 ### Firewall rule monitor
 One of RustWarden's firewall rules was removed, changed or added **outside** RustWarden, including while RustWarden was closed. See [Rule drift check](../firewall/index.md#rule-drift-check).
 

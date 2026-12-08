@@ -33,6 +33,7 @@ pub enum AlertKind {
     DataPlan,
     Away,
     FirewallRules,
+    FirewallHealth,
     Unlock,
     Threat,
     DnsThreat,
@@ -91,6 +92,7 @@ impl AlertKind {
             Self::DataPlan => "data_plan",
             Self::Away => "away",
             Self::FirewallRules => "firewall_rules",
+            Self::FirewallHealth => "firewall_health",
             Self::Unlock => "unlock",
             Self::Threat => "threat",
             Self::DnsThreat => "dns_threat",
@@ -133,6 +135,7 @@ impl AlertKind {
             "data_plan" => "Data plan",
             "away" => "While you were away",
             "firewall_rules" => "Firewall rules",
+            "firewall_health" => "Firewall not enforcing",
             "unlock" => "Computer unlocked",
             "threat" => "Malicious IP",
             "dns_threat" => "Malicious domain",
@@ -159,7 +162,7 @@ impl AlertKind {
         }
     }
 
-    pub const ALL: [AlertKind; 36] = [
+    pub const ALL: [AlertKind; 37] = [
         Self::FirstActivity,
         Self::AppChanged,
         Self::Internet,
@@ -174,6 +177,7 @@ impl AlertKind {
         Self::DataPlan,
         Self::Away,
         Self::FirewallRules,
+        Self::FirewallHealth,
         Self::Unlock,
         Self::Threat,
         Self::DnsThreat,
@@ -215,6 +219,7 @@ impl AlertKind {
             Self::DataPlan => "Data plan",
             Self::Away => "While you were away",
             Self::FirewallRules => "Firewall rule monitor",
+            Self::FirewallHealth => "Firewall health",
             Self::Unlock => "Computer unlock",
             Self::Threat => "Malicious IP protection",
             Self::DnsThreat => "Malicious domain alerts",
@@ -263,6 +268,7 @@ impl AlertKind {
             Self::DataPlan => ("", "You have used 75% of your data plan", ""),
             Self::Away => ("", "While you were away: 3 apps used the network", ""),
             Self::FirewallRules => ("", "A RustWarden firewall rule was changed outside RustWarden", ""),
+            Self::FirewallHealth => ("Firewall", "is not enforcing your rules:", if cfg!(windows) { "Windows Firewall is off" } else { "RustWarden's service isn't running" }),
             Self::Unlock => ("", "This computer was unlocked", ""),
             Self::Threat => ("demo.exe", "connected to a malicious IP address", "203.0.113.66"),
             Self::DnsThreat => ("demo.exe", "looked up a malicious domain:", "malware.example"),
@@ -305,6 +311,13 @@ impl AlertKind {
             Self::DataPlan => "Notify me when my data plan is nearly used up or over its limit.",
             Self::Away => "Show me a brief summary of any significant network activity that occurred while my computer was idle.",
             Self::FirewallRules => "Notify me when RustWarden's firewall rules are changed outside RustWarden.",
+            Self::FirewallHealth => {
+                if cfg!(windows) {
+                    "Notify me when the firewall is on in RustWarden but isn't enforcing its rules (Windows Firewall switched off, or its rules can't be read), and again when it is back."
+                } else {
+                    "Notify me when the firewall is on in RustWarden but isn't enforcing its rules (RustWarden's service stopped, or its firewall failed), and again when it is back."
+                }
+            }
             Self::Unlock => "Record an alert whenever this computer is unlocked.",
             Self::Threat => "Notify me when a program connects to a known malicious or botnet IP address.",
             Self::DnsThreat => "Notify me when a program looks up a domain on a malicious-domain list (turn the lists on in Settings > Malicious IP protection).",
@@ -400,7 +413,8 @@ impl AlertKind {
             | Self::Beaconing
             | Self::DnsTunnel
             | Self::RogueDhcp
-            | Self::TlsMismatch => (true, AlertLevel::Important),
+            | Self::TlsMismatch
+            | Self::FirewallHealth => (true, AlertLevel::Important),
             Self::NewDevice | Self::DeviceReturned | Self::FirewallRules | Self::Unlock => (true, AlertLevel::Logs),
             Self::DeviceSpoof => (true, AlertLevel::Important),
             Self::Arp | Self::DnsServers | Self::Proxy | Self::Away | Self::NewServices | Self::PublicIp => (false, AlertLevel::Logs),
@@ -439,6 +453,7 @@ impl AlertKind {
             Self::DataPlan => &mut s.data_plan,
             Self::Away => &mut s.away,
             Self::FirewallRules => &mut s.firewall_rules,
+            Self::FirewallHealth => &mut s.firewall_health,
             Self::Unlock => &mut s.unlock,
             Self::Threat => &mut s.threat,
             Self::DnsThreat => &mut s.dns_threat,
@@ -480,6 +495,7 @@ impl AlertKind {
             Self::DataPlan => s.data_plan,
             Self::Away => s.away,
             Self::FirewallRules => s.firewall_rules,
+            Self::FirewallHealth => s.firewall_health,
             Self::Unlock => s.unlock,
             Self::Threat => s.threat,
             Self::DnsThreat => s.dns_threat,

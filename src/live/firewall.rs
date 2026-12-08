@@ -654,6 +654,59 @@ pub struct FwController {
     /// What we believe our rules look like; a difference after a re-read means someone else changed them.
     expected: Mutex<Option<Vec<FwRuleInfo>>>,
     own_exe: String,
+    /// Whether the firewall is enforcing, between reads.
+    health: Mutex<Health>,
+}
+
+/// How long the firewall must be failing before it is reported, so the service restarting (an upgrade, say) is not.
+const HEALTH_GRACE: i64 = 15;
+
+/// Tracks whether the firewall the user switched on is really enforcing its rules, across the regular re-reads.
+#[derive(Debug, Default)]
+struct Health {
+    /// When the current problem was first seen.
+    down_since: Option<i64>,
+    /// The problem has been reported, so its end will be too.
+    reported: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HealthEvent {
+    /// Not enforcing, for this reason.
+    Down(String),
+    Back,
+}
+
+impl Health {
+    /// Takes the latest read (`problem`, from [`enforcement_problem`]) at time `now`; returns what to report, if anything.
+    fn step(&mut self, problem: Option<String>, now: i64) -> Option<HealthEvent> {
+        match problem {
+            Some(why) => {
+                let since = *self.down_since.get_or_insert(now);
+                (!self.reported && now - since >= HEALTH_GRACE).then(|| {
+                    self.reported = true;
+                    HealthEvent::Down(why)
+                })
+            }
+            None => {
+                self.down_since = None;
+                std::mem::take(&mut self.reported).then_some(HealthEvent::Back)
+            }
+        }
+    }
+}
+
+/// Why the firewall, switched on in RustWarden, is not enforcing its rules; `None` when it is (or is switched off).
+fn enforcement_problem(enabled: bool, fw: &FwSnapshot) -> Option<String> {
+    if !enabled {
+        return None;
+    }
+    if !fw.readable {
+        let why = fw.error.clone().unwrap_or_else(|| "its rules can't be read".into());
+        // A Linux user who isn't an administrator is refused by the service, which is enforcing all the same.
+        return (!why.starts_with("not allowed")).then_some(why);
+    }
+    (!fw.windows_firewall_on).then(|| if cfg!(windows) { "Windows Firewall is off, so RustWarden's rules have no effect".to_owned() } else { "the system firewall is off".to_owned() })
 }
 
 fn sorted(mut v: Vec<FwRuleInfo>) -> Vec<FwRuleInfo> {
@@ -668,7 +721,7 @@ impl FwController {
         shared.state().fw_enabled = enabled;
         // Our rules as the last run left them: the first read of this run is compared against them. None on a first run.
         let last_run = shared.open_db().ok().and_then(|db| db.kv_get(MANIFEST_KEY)).map(|t| parse_manifest(&t));
-        Self { shared, op: Mutex::new(()), expected: Mutex::new(last_run), own_exe }
+        Self { shared, op: Mutex::new(()), expected: Mutex::new(last_run), own_exe, health: Mutex::default() }
     }
 
     pub(super) fn lock_op(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -727,9 +780,29 @@ impl FwController {
             }
             *expected = Some(now);
         }
-        let error = snapshot.error.clone();
+        let problem = enforcement_problem(self.shared.state().fw_enabled, &snapshot);
+        let event = self.health.lock().unwrap_or_else(|e| e.into_inner()).step(problem.clone(), crate::clock::now_unix());
+        if let Some(event) = event
+            && let Ok(db) = self.shared.open_db()
+        {
+            match event {
+                HealthEvent::Down(why) => {
+                    crate::applog::line("rustwarden.log", &format!("The firewall is not enforcing its rules: {why}"));
+                    self.shared.alert(&db, AlertKind::FirewallHealth, "Firewall", "is not enforcing your rules:", &why, "");
+                }
+                HealthEvent::Back => {
+                    crate::applog::line("rustwarden.log", "The firewall is enforcing its rules again");
+                    self.shared.alert(&db, AlertKind::FirewallHealth, "Firewall", "is enforcing your rules again", "", "");
+                }
+            }
+        }
+        let note = match (&snapshot.error, &problem) {
+            (Some(e), _) => Some(StatusNote::warn(format!("Firewall unavailable: {e}"))),
+            (None, Some(why)) => Some(StatusNote::warn(format!("Firewall not enforcing: {why}"))),
+            (None, None) => None,
+        };
         self.shared.state().fw = snapshot;
-        self.shared.set_note("firewall", error.map(|e| StatusNote::warn(format!("Firewall unavailable: {e}"))));
+        self.shared.set_note("firewall", note);
         self.shared.repaint();
     }
 
@@ -1505,6 +1578,37 @@ pub fn run(shared: Arc<Shared>, fw: Arc<FwController>) {
 
 #[cfg(test)]
 mod tests {
+    use super::{FwSnapshot, HEALTH_GRACE, Health, HealthEvent, enforcement_problem};
+
+    #[test]
+    fn a_firewall_that_stops_enforcing_is_reported_once_after_the_grace_and_again_when_back() {
+        let mut h = Health::default();
+        let down = || Some("RustWarden's service isn't running".to_owned());
+        // A short gap (the service restarting) is not reported.
+        assert_eq!(h.step(down(), 100), None);
+        assert_eq!(h.step(None, 105), None);
+        // A longer one is reported once, and its end once.
+        assert_eq!(h.step(down(), 200), None);
+        assert_eq!(h.step(down(), 200 + HEALTH_GRACE - 1), None);
+        assert_eq!(h.step(down(), 200 + HEALTH_GRACE), Some(HealthEvent::Down("RustWarden's service isn't running".into())));
+        assert_eq!(h.step(down(), 400), None);
+        assert_eq!(h.step(None, 405), Some(HealthEvent::Back));
+        assert_eq!(h.step(None, 410), None);
+    }
+
+    #[test]
+    fn only_a_firewall_switched_on_can_fail_to_enforce() {
+        let ok = FwSnapshot { readable: true, windows_firewall_on: true, ..FwSnapshot::default() };
+        assert_eq!(enforcement_problem(true, &ok), None);
+        let off = FwSnapshot { windows_firewall_on: false, ..ok.clone() };
+        assert!(enforcement_problem(true, &off).is_some());
+        assert_eq!(enforcement_problem(false, &off), None);
+        let gone = FwSnapshot { readable: false, error: Some("RustWarden's service isn't running".into()), ..FwSnapshot::default() };
+        assert_eq!(enforcement_problem(true, &gone).as_deref(), Some("RustWarden's service isn't running"));
+        // Refused for not being an administrator says nothing about the service, which still enforces.
+        let refused = FwSnapshot { readable: false, error: Some("not allowed: only administrators may use RustWarden's service".into()), ..FwSnapshot::default() };
+        assert_eq!(enforcement_problem(true, &refused), None);
+    }
     #[test]
     fn the_engine_rule_allows_system_out_and_stays_off_the_program_list() {
         let s = engine_spec();

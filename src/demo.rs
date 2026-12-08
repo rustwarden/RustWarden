@@ -535,6 +535,21 @@ fn demo_alerts() -> Vec<Alert> {
             anomaly: true,
             ..alert(21, "demo.exe", Generic, "", Other, "11:20 am", "Today", true)
         },
+        // The firewall's health alert: it stopped enforcing for a while (shown as the live one does), then came back.
+        Alert {
+            text: "is not enforcing your rules:".into(),
+            target: if cfg!(windows) { "Windows Firewall is off, so RustWarden's rules have no effect" } else { "RustWarden's service isn't running" }.into(),
+            kind: "Firewall not enforcing".into(),
+            country: None,
+            ..alert(22, "Firewall", Generic, "", Other, "7:02 pm", "Yesterday", false)
+        },
+        Alert {
+            text: "is enforcing your rules again".into(),
+            target: String::new(),
+            kind: "Firewall not enforcing".into(),
+            country: None,
+            ..alert(23, "Firewall", Generic, "", Other, "7:06 pm", "Yesterday", false)
+        },
     ]);
     alerts
 }
