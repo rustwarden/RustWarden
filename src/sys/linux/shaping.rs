@@ -30,6 +30,7 @@ fn over(bits: u64) -> String {
     format!("limit rate over {bytes} bytes/second burst {} bytes drop", (bytes / 4).max(131_072))
 }
 
+#[derive(Clone)]
 pub struct Limits {
     limits: Vec<Limit>,
     path: PathBuf,

@@ -276,30 +276,46 @@ fn kill_connection(params: &Value) -> Result<Value, String> {
 struct Firewall {
     rules: Arc<Mutex<Result<Store, String>>>,
     limits: Arc<Mutex<Result<Limits, String>>>,
+    /// Taken by a change for as long as it is being applied, so changes are applied one at a time and in order. The
+    /// queue thread never takes it: it only needs `rules` and `limits`, which a change holds just long enough to edit.
+    applying: Arc<Mutex<()>>,
 }
 
 impl Firewall {
+    fn new(rules: Result<Store, String>, limits: Result<Limits, String>) -> Firewall {
+        Firewall { rules: Arc::new(Mutex::new(rules)), limits: Arc::new(Mutex::new(limits)), applying: Arc::default() }
+    }
+
     fn call(&self, method: &str, params: &Value) -> Result<Value, String> {
-        let mut rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
-        let store = rules.as_mut().map_err(|e| e.clone())?;
-        let reply = store.call(method, params)?;
-        if matches!(method, "fw.add" | "fw.enable" | "fw.restore") {
-            end_blocked(store);
-        }
-        if FIREWALL_CHANGES.contains(&method) {
+        let _applying = self.applying.lock().unwrap_or_else(|e| e.into_inner());
+        // Edit under the lock, then let it go before the slow part: ending blocked connections scans every process's
+        // sockets, and `nft` is a program to run. While `rules` is held every new connection on the machine waits.
+        let (reply, after) = {
+            let mut rules = self.rules.lock().unwrap_or_else(|e| e.into_inner());
+            let store = rules.as_mut().map_err(|e| e.clone())?;
+            (store.call(method, params)?, FIREWALL_CHANGES.contains(&method).then(|| store.clone()))
+        };
+        if let Some(store) = after {
+            if matches!(method, "fw.add" | "fw.enable" | "fw.restore") {
+                end_blocked(&store);
+            }
             conntrack::nft(&store.nft_script(conntrack::TABLE)).map_err(|e| format!("The rule is saved but couldn't be fully applied: {e}"))?;
         }
         Ok(reply)
     }
 
     fn limit(&self, method: &str, params: &Value) -> Result<Value, String> {
-        let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
-        let store = limits.as_mut().map_err(|e| e.clone())?;
-        let (reply, changed) = store.call(method, params)?;
-        if method != "qos.list" {
+        let _applying = self.applying.lock().unwrap_or_else(|e| e.into_inner());
+        let (reply, changed, after) = {
+            let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
+            let store = limits.as_mut().map_err(|e| e.clone())?;
+            let (reply, changed) = store.call(method, params)?;
+            (reply, changed, (method != "qos.list").then(|| store.clone()))
+        };
+        if let Some(store) = after {
             conntrack::nft(&store.nft_script(conntrack::TABLE)).map_err(|e| format!("The limit is saved but couldn't be applied: {e}"))?;
             if !changed.is_empty() {
-                mark_open_connections(store, &changed);
+                mark_open_connections(&store, &changed);
             }
         }
         Ok(reply)
@@ -374,7 +390,7 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
             if let Err(e) = &limits {
                 eprintln!("no bandwidth limits: {e}");
             }
-            let firewall = Firewall { rules: Arc::new(Mutex::new(Ok(store))), limits: Arc::new(Mutex::new(limits)) };
+            let firewall = Firewall::new(Ok(store), limits);
             let watcher = firewall.clone();
             let _ = std::thread::Builder::new().name("firewall".into()).spawn(move || {
                 if let Err(e) = watcher.watch(queue, &hub) {
@@ -386,7 +402,7 @@ fn start_firewall(hub: Arc<Hub>) -> Firewall {
         }
         Err(e) => {
             eprintln!("no firewall: {e}");
-            Firewall { rules: Arc::new(Mutex::new(Err(e.clone()))), limits: Arc::new(Mutex::new(Err(e))) }
+            Firewall::new(Err(e.clone()), Err(e))
         }
     }
 }

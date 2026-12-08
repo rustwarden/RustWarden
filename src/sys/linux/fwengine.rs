@@ -178,13 +178,14 @@ fn core_rules() -> Vec<RuleSpec> {
     ]
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Saved {
     rules: Vec<RuleSpec>,
     block_outbound: bool,
 }
 
 /// The rules and the default, kept in a file only root can write.
+#[derive(Clone)]
 pub struct Store {
     saved: Saved,
     path: PathBuf,
