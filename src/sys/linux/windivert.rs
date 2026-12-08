@@ -1,5 +1,6 @@
 //! Packet-level access ("Driver mode"). Windows uses WinDivert; Linux will use NFQUEUE / AF_PACKET (no driver to install).
 //! The types stay the same so the engines above this module compile unchanged.
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 use std::path::Path;
 use std::sync::Arc;

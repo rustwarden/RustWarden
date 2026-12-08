@@ -5,6 +5,7 @@
 //!
 //! Limits: IPv4 and UDP only; encrypted DNS (DoH/DoT) isn't touched; the resolver must be reachable over the
 //! same network connection the query would have used.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))] // The packet path is Windows (Driver mode) only.
 
 use super::store::{Shared, lock};
 use crate::netpkt;

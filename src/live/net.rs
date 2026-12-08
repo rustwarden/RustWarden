@@ -123,6 +123,7 @@ pub fn kernel_service(udp: bool, remote_port: u16, local_port: u16) -> (&'static
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// Every IP address mentioned in a DNS-Client "query results" string, which looks like
 /// `"198.51.100.7;2001:db8::1;type:  5 alias.example.com;"`.
 pub fn ips_in_dns_results(results: &str) -> Vec<IpAddr> {

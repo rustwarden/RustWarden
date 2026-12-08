@@ -1,4 +1,5 @@
 //! Keeping dialogs on top of the main window. Window handles are Windows-only; these are no-ops on Linux.
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 pub fn set_main(_hwnd: isize) {}
 

@@ -1,4 +1,5 @@
 //! The firewall rules. The daemon keeps and applies them (see `fwengine` and `nfqueue`); this is the window's side.
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 use serde_json::json;
 use std::sync::Mutex;

@@ -5,6 +5,7 @@
 //!
 //! Limits: a program using DNS-over-HTTPS and Encrypted Client Hello shows neither name; QUIC isn't read; a TLS hello
 //! split over several packets, and DNS over TCP, aren't read either.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))] // The packet path is Windows (Driver mode) only.
 
 use super::db::Db;
 use super::store::{Shared, lock};

@@ -1,4 +1,5 @@
 //! TCP connection tables.
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};

@@ -342,6 +342,7 @@ fn check_url(server: &str) -> Result<String, String> {
     Ok(format!("{path}?{query}"))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// The signed checksum file names the version too, so a server can't pass an old signed build off as a new release.
 fn download_sha(sha_url: &str, sig_url: &str, version: &str) -> Result<String, String> {
     let (status, body) = get(sha_url, "application/octet-stream", None)?;

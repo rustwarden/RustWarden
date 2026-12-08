@@ -84,7 +84,8 @@ fn find_entry<'a>(entries: &'a [(Option<PathBuf>, Entry)], path: &str) -> Option
     if WRAPPERS.contains(&name.as_str()) {
         return None;
     }
-    let best = |keep: &dyn Fn(&(Option<PathBuf>, Entry)) -> bool| entries.iter().filter(|e| keep(e)).min_by_key(|e| (e.1.hidden, e.1.id.len())).map(|e| &e.1);
+    type Keep<'a> = &'a dyn Fn(&(Option<PathBuf>, Entry)) -> bool;
+    let best = |keep: Keep| entries.iter().filter(|e| keep(e)).min_by_key(|e| (e.1.hidden, e.1.id.len())).map(|e| &e.1);
     best(&|e| e.0.as_deref() == Some(Path::new(path)))
         .or_else(|| {
             let snap = snap_name(path)?;

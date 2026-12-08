@@ -75,16 +75,19 @@ pub fn parse(p: &[u8]) -> Option<Parsed> {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// Points an IPv4 packet at another destination (the caller fixes the checksums). False for anything else.
 pub fn set_dst_v4(p: &mut [u8], ip: Ipv4Addr) -> bool {
     set_v4(p, 16, ip)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// Gives an IPv4 packet another source address.
 pub fn set_src_v4(p: &mut [u8], ip: Ipv4Addr) -> bool {
     set_v4(p, 12, ip)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn set_v4(p: &mut [u8], at: usize, ip: Ipv4Addr) -> bool {
     if p.first().is_none_or(|b| b >> 4 != 4) {
         return false;

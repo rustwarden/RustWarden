@@ -194,6 +194,8 @@ pub fn kill_udp(local: std::net::SocketAddr, remote: std::net::SocketAddr) -> Re
         .name("driver-udp-kill".into())
         .spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(UDP_KILL_SECS));
+            // Closing the handle ends the drop filter (Linux has a stand-in type with nothing to close).
+            #[cfg_attr(not(windows), allow(clippy::drop_non_drop))]
             drop(handle);
         })
         .map_err(|e| e.to_string())?;

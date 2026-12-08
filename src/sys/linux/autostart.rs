@@ -1,5 +1,6 @@
 //! Starting with the system and the single-instance guard. Windows uses a service and a scheduled task; Linux starts
 //! the window from an XDG autostart entry (the `.deb` installs the daemon's systemd unit).
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 use std::fs::File;
 use std::io::Write;

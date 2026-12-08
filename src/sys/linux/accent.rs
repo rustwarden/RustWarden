@@ -7,9 +7,12 @@ use std::time::{Duration, Instant};
 /// The window polls these every second; each answer is good for this long so that doesn't start a process each time.
 const FRESH: Duration = Duration::from_secs(3);
 
+/// Settings read lately: key -> (when, value).
+type Cache = HashMap<&'static str, (Instant, Option<String>)>;
+
 /// A setting under `org.gnome.desktop.interface`, without its quotes; None where there is no such desktop.
 fn setting(key: &'static str) -> Option<String> {
-    static CACHE: Mutex<Option<HashMap<&'static str, (Instant, Option<String>)>>> = Mutex::new(None);
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let cache = cache.get_or_insert_with(HashMap::new);
     if let Some((at, value)) = cache.get(key)

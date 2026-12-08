@@ -159,7 +159,6 @@ impl Qos {
         if limits.is_empty() && !self.applied.load(Ordering::Relaxed) {
             return;
         }
-        let mut status: HashMap<u32, (String, bool)> = HashMap::new();
         #[cfg(not(windows))]
         {
             *lock(&self.status) = self.through_daemon(&limits);
@@ -168,6 +167,8 @@ impl Qos {
             }
             return;
         }
+        #[cfg_attr(not(windows), allow(unreachable_code))]
+        let mut status: HashMap<u32, (String, bool)> = HashMap::new();
         #[cfg_attr(not(windows), allow(unreachable_code))]
         if !self.shared.elevated {
             for l in &limits {

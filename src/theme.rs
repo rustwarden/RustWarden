@@ -357,6 +357,7 @@ pub fn hide_caption_buttons(hwnd: isize) {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// Which sizing handle (a WM_NCHITTEST code) a point on the window's outer border belongs to.
 /// `edge` is the border width and corners get twice that along each side. `rect` is (left, top, right, bottom).
 fn border_hit(rect: (i32, i32, i32, i32), x: i32, y: i32, edge: i32) -> Option<isize> {

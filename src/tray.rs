@@ -10,8 +10,11 @@ use crate::settings::Theme;
 #[cfg(not(windows))]
 use crate::ui::TrayAct;
 use std::sync::mpsc::{Receiver, channel};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{Icon, TrayIconBuilder};
+#[cfg(windows)]
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconEvent};
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum TrayCmd {
     Toggle,
     /// Right click: the cursor in physical pixels, where the styled menu opens.

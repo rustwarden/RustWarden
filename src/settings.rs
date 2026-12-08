@@ -805,6 +805,7 @@ https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt"
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn env_dir(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).map(|p| PathBuf::from(p).join("RustWarden"))
 }

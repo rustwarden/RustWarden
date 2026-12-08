@@ -76,11 +76,13 @@ pub fn slide_offset(corner: Corner, age: f32) -> f32 {
     if corner.right() { left } else { -left }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// 0..=255 opacity of a notification that is `age` seconds old.
 pub fn fade(age: f32) -> u8 {
     (ease_out(age / ANIM_SECS) * 255.0).round() as u8
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// Whether a notification of this age is still moving or fading.
 pub fn animating(age: f32) -> bool {
     age < ANIM_SECS
@@ -288,7 +290,7 @@ pub fn card(ctx: &egui::Context, id: ViewportId, title: &str, size: egui::Vec2, 
     if !DRAW_CARDS.load(Ordering::Relaxed) {
         return;
     }
-    let layer = egui::Id::new(("popup card", id));
+    let layer = egui::Id::NULL.with(("popup card", id));
     egui::Area::new(layer).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
         let rect = Rect::from_min_size(pos, size);
         // The whole card takes the pointer, so nothing under it is clicked through.

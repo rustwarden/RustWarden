@@ -1,4 +1,5 @@
 //! ICMP echo ("ping"), through the system's `ping`.
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 pub const MAX_ADDRS: usize = 64;
 

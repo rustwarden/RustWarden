@@ -1,4 +1,5 @@
 //! Starting helper programs with piped output.
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 use std::fs::File;
 use std::io;

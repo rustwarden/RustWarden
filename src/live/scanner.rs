@@ -203,6 +203,7 @@ fn arp_probe(target: Ipv4Addr, source: Ipv4Addr) -> Option<[u8; 6]> {
     (rc == 0 && len == 6 && netinfo::is_unicast_mac(&m)).then_some(m)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// The DNS PTR name for an address: 203.0.113.7 -> 7.113.0.203.in-addr.arpa.
 fn ptr_name(ip: Ipv4Addr) -> String {
     let [a, b, c, d] = ip.octets();

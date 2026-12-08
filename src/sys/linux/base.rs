@@ -1,4 +1,5 @@
 //! Linux base helpers for `sys` (the counterpart of `win_base.rs`).
+#![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
