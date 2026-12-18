@@ -1,40 +1,52 @@
 //! Tamper protection: an optional password that guards Settings, Exit and Restart.
 //!
-//! Stored as `salt:digest` (hex, salted and iterated SHA-256) and sealed with DPAPI by `settings::secret`.
+//! Stored as `pbkdf2$iterations$salt$digest` (hex, PBKDF2-HMAC-SHA256) and sealed with DPAPI by `settings::secret`.
 //! This keeps casual users out of the app; an administrator can still end the process or the service.
 
 use sha2::{Digest, Sha256};
-use std::hash::{BuildHasher, Hasher};
+use subtle::ConstantTimeEq;
 
-const ROUNDS: u32 = 50_000;
+/// PBKDF2-HMAC-SHA256 iterations for new hashes.
+const ITERATIONS: u32 = 600_000;
+/// Rounds of the older home-made scheme, still accepted so existing passwords keep working.
+const LEGACY_ROUNDS: u32 = 50_000;
 
-fn digest(salt: &[u8], password: &str) -> Vec<u8> {
+fn legacy_digest(salt: &[u8], password: &str) -> Vec<u8> {
     let mut d = Sha256::digest([salt, password.as_bytes()].concat()).to_vec();
-    for _ in 0..ROUNDS {
+    for _ in 0..LEGACY_ROUNDS {
         d = Sha256::digest([&d[..], salt].concat()).to_vec();
     }
     d
+}
+
+fn pbkdf2(salt: &[u8], password: &str, iterations: u32) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, iterations, &mut out);
+    out
 }
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A random 16-byte salt from the OS-seeded hasher keys.
-fn salt() -> [u8; 16] {
-    let state = std::collections::hash_map::RandomState::new();
-    let mut out = [0u8; 16];
-    for (i, chunk) in out.chunks_mut(8).enumerate() {
-        let mut h = state.build_hasher();
-        h.write_usize(i);
-        chunk.copy_from_slice(&h.finish().to_le_bytes());
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
     }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+}
+
+/// A random 16-byte salt from the operating system's random numbers.
+fn salt() -> [u8; 16] {
+    let mut out = [0u8; 16];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut out);
     out
 }
 
+/// `pbkdf2$<iterations>$<salt>$<digest>`, hex.
 pub fn hash(password: &str) -> String {
     let salt = salt();
-    format!("{}:{}", hex(&salt), hex(&digest(&salt, password)))
+    format!("pbkdf2${ITERATIONS}${}${}", hex(&salt), hex(&pbkdf2(&salt, password, ITERATIONS)))
 }
 
 fn copy_path() -> std::path::PathBuf {
@@ -63,10 +75,27 @@ pub fn recall() -> String {
 }
 
 /// False for an empty or unreadable stored value, so a damaged setting never unlocks anything.
+/// Accepts the current `pbkdf2$...` form and the older `salt:digest` form; compares in constant time.
 pub fn verify(stored: &str, password: &str) -> bool {
-    let Some((salt, want)) = stored.split_once(':') else { return false };
-    let Some(salt) = (0..salt.len()).step_by(2).map(|i| u8::from_str_radix(salt.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>() else { return false };
-    !salt.is_empty() && hex(&digest(&salt, password)) == want
+    let (salt, want, got) = if let Some(rest) = stored.strip_prefix("pbkdf2$") {
+        let mut parts = rest.split('$');
+        let (Some(iters), Some(salt), Some(want), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
+        let Ok(iters) = iters.parse::<u32>() else { return false };
+        // A stored count is trusted only within sane bounds, so a damaged setting can't hang the UI.
+        if !(1..=10_000_000).contains(&iters) {
+            return false;
+        }
+        let Some(salt) = unhex(salt) else { return false };
+        let got = pbkdf2(&salt, password, iters).to_vec();
+        (salt, want, got)
+    } else {
+        let Some((salt, want)) = stored.split_once(':') else { return false };
+        let Some(salt) = unhex(salt) else { return false };
+        let got = legacy_digest(&salt, password);
+        (salt, want, got)
+    };
+    let Some(want) = unhex(want) else { return false };
+    !salt.is_empty() && want.len() == got.len() && bool::from(want.ct_eq(&got))
 }
 
 #[cfg(test)]
@@ -85,5 +114,17 @@ mod tests {
         assert!(!super::verify("", ""));
         assert!(!super::verify("zz:00", "x"));
         assert!(!super::verify("dpapi:abcd", "x"));
+        assert!(!super::verify("pbkdf2$0$00$00", "x"));
+        assert!(!super::verify("pbkdf2$99999999999$00$00", "x"));
+        assert!(!super::verify("pbkdf2$1000$zz$00", "x"));
+    }
+
+    #[test]
+    fn hashes_made_by_the_older_scheme_still_verify() {
+        let salt = [7u8; 16];
+        let old = format!("{}:{}", super::hex(&salt), super::hex(&super::legacy_digest(&salt, "hunter2")));
+        assert!(super::verify(&old, "hunter2"));
+        assert!(!super::verify(&old, "hunter3"));
+        assert!(super::hash("x").starts_with("pbkdf2$"));
     }
 }

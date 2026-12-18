@@ -18,7 +18,8 @@ pub fn quote(s: &str) -> String {
 /// Runs curl with `config`, in `dir` if given (where relative files in the config live), and waits for it.
 pub fn run(config: &str, dir: Option<&Path>) -> Result<Output, String> {
     let mut cmd = super::tool("curl.exe");
-    cmd.args(["-K", "-"]);
+    // -q first: otherwise curl reads the user's own _curlrc, which may redirect output while running elevated.
+    cmd.args(["-q", "-K", "-"]);
     // A request that only reads an answer needs no administrator rights, so it runs without them. One that writes a file in
     // `dir` (the update, the driver) stays as it was: that folder may be one only administrators can write.
     if dir.is_none() {

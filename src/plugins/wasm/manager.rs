@@ -215,8 +215,7 @@ fn inspect(path: &Path) -> Result<Found, String> {
     if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_FILE {
         return Err("the file is too large for a plugin".into());
     }
-    let p = Plugin::load(&std::fs::read(path).map_err(|e| e.to_string())?)?;
-    Ok(Found { source: Source::File(path.to_owned()), hash: p.hash.clone(), manifest: p.manifest.clone() })
+    plugin_found(path, &std::fs::read(path).map_err(|e| e.to_string())?)
 }
 
 /// Makes the running set match the approved, switched-on plugins found on disk.
@@ -785,10 +784,48 @@ fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id != "." && !id.contains("..") && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// What `inspect` finds, from a plugin's bytes.
+fn plugin_found(path: &Path, bytes: &[u8]) -> Result<Found, String> {
+    let p = Plugin::load(bytes)?;
+    Ok(Found { source: Source::File(path.to_owned()), hash: p.hash.clone(), manifest: p.manifest.clone() })
+}
+
+/// Reads a plugin file to install. This can run as root for a user, so a link is refused, and so is anything that isn't a
+/// plain file anyone can read: it can't be used to make root read what the caller couldn't.
+fn read_source(src: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(src).map_err(|e| format!("couldn't open {}: {e}", src.display()))?
+    };
+    #[cfg(not(unix))]
+    let file = std::fs::File::open(src).map_err(|e| format!("couldn't open {}: {e}", src.display()))?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err(format!("{} isn't a plain file", src.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::sys::is_elevated() && meta.permissions().mode() & 0o004 == 0 {
+            return Err(format!("{} isn't readable by everyone. Copy it somewhere you can share, then try again.", src.display()));
+        }
+    }
+    if meta.len() > MAX_FILE {
+        return Err("the file is too large for a plugin".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
 /// Copies a `.wasm` file into the plugin folder, if it loads as a plugin. Needs write access to the folder: this is what
 /// an elevated run does itself and what the Linux daemon does for the window.
 pub fn install_file(src: &Path) -> Result<(), String> {
-    let found = inspect(src)?;
+    // Read once through one open file, so what is checked is what is copied.
+    let bytes = read_source(src)?;
+    let found = plugin_found(src, &bytes)?;
     if !safe_id(&found.manifest.id) {
         return Err("the plugin's id isn't a usable file name".into());
     }
@@ -797,7 +834,7 @@ pub fn install_file(src: &Path) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(need_admin)?;
     // The copy is checked, not the original, which the user could swap between the check and the copy.
     let tmp = dir.join(format!(".{}.tmp", found.manifest.id));
-    std::fs::copy(src, &tmp).map_err(need_admin)?;
+    std::fs::write(&tmp, &bytes).map_err(need_admin)?;
     // Readable by the window, which scans the folder as the user, whatever mode the source file had.
     #[cfg(unix)]
     {

@@ -197,7 +197,7 @@ pub fn install(plugin: &str, url: &str, zip_sha256: &str, exe: &str) -> Result<(
     let scratch = user_dir(plugin);
     std::fs::create_dir_all(&scratch).map_err(|e| format!("Can't create {}: {e}", scratch.display()))?;
     let mut curl = crate::sys::tool("curl.exe");
-    curl.args(["-fsSLg", "--proto", "=https", "--proto-redir", "=https", "--max-time", "300", "-o", "download.zip", url]).current_dir(&scratch);
+    curl.args(["-q", "-fsSLg", "--proto", "=https", "--proto-redir", "=https", "--max-time", "300", "-o", "download.zip", url]).current_dir(&scratch);
     run_user_tool(&curl, "Can't download it")?;
     let zip = dir.join("download.zip");
     if scratch != dir {

@@ -394,7 +394,9 @@ fn b64(bytes: &[u8]) -> String {
 
 /// A WireGuard keypair as `wg genkey` and `wg pubkey` print them (base64), from the operating system's random numbers.
 fn wg_keypair() -> serde_json::Value {
-    let secret = x25519_dalek::StaticSecret::random_from_rng(rand_core::OsRng);
+    let mut bytes = [0u8; 32];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut bytes);
+    let secret = x25519_dalek::StaticSecret::from(bytes);
     let public = x25519_dalek::PublicKey::from(&secret);
     serde_json::json!({"private": b64(&secret.to_bytes()), "public": b64(public.as_bytes())})
 }
