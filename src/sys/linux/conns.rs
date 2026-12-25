@@ -1,8 +1,9 @@
 //! TCP connection tables.
 #![allow(dead_code)] // Mirrors the Windows module's API; not every item has a Linux caller.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -217,6 +218,11 @@ fn refuses_to_be_read(comm: &str) -> bool {
     comm.trim_end() == "snap-confine"
 }
 
+/// The inode of the socket a `/proc/<pid>/fd/<n>` link stands for; None for anything else.
+fn socket_inode(fd: &Path) -> Option<u64> {
+    std::fs::read_link(fd).ok()?.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
+}
+
 fn scan_owners() -> HashMap<u64, u32> {
     let mut map = HashMap::new();
     let Ok(procs) = std::fs::read_dir("/proc") else { return map };
@@ -227,14 +233,126 @@ fn scan_owners() -> HashMap<u64, u32> {
         }
         let Ok(fds) = std::fs::read_dir(p.path().join("fd")) else { continue };
         for fd in fds.flatten() {
-            if let Ok(target) = std::fs::read_link(fd.path())
-                && let Some(inode) = target.to_str().and_then(|t| t.strip_prefix("socket:[")).and_then(|t| t.strip_suffix(']')).and_then(|t| t.parse::<u64>().ok())
-            {
+            if let Some(inode) = socket_inode(&fd.path()) {
                 map.entry(inode).or_insert(pid);
             }
         }
     }
     map
+}
+
+/// The descriptor through which `pid` holds the socket `inode`.
+fn held_by(pid: u32, inode: u64) -> Option<PathBuf> {
+    std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?.flatten().map(|fd| fd.path()).find(|fd| socket_inode(fd) == Some(inode))
+}
+
+/// How long a socket no process was found to hold is taken to have no owner.
+const OWNERLESS: Duration = Duration::from_secs(2);
+/// How many sockets' owners are remembered, and how many programs are tried before every process is read.
+const REMEMBERED: usize = 4096;
+const RECENT: usize = 8;
+
+/// Names the process behind one new connection without reading every descriptor of every process each time.
+///
+/// The kernel is asked for the connection's own socket. Many packets have none (a broadcast nobody listens for, a
+/// VPN's own traffic), and that is the whole answer. Otherwise its holder is looked for where it was last seen, then
+/// among the programs that connected lately (a browser opens every connection from one process), and only then in all
+/// of them. Whatever is remembered is checked against the live descriptor before it is used, so a port, an inode or a
+/// pid that was reused never names the program that had it before.
+#[derive(Default)]
+pub struct Finder {
+    held: HashMap<u64, (u32, PathBuf)>,
+    recent: VecDeque<u32>,
+    ownerless: HashMap<u64, Instant>,
+}
+
+impl Finder {
+    /// The process a packet belongs to, or 0 when no program's socket matches. The socket existed at `since`.
+    pub fn owner(&mut self, proto: u8, local: SocketAddr, remote: SocketAddr, interface: u32, since: Instant) -> u32 {
+        let inodes = if proto == super::conntrack::UDP {
+            let mut sockets = parse_sockets(&std::fs::read_to_string("/proc/net/udp").unwrap_or_default());
+            sockets.extend(parse_sockets(&std::fs::read_to_string("/proc/net/udp6").unwrap_or_default()));
+            udp_candidates(&sockets, local, remote)
+        } else {
+            match tcp_inode(local, remote, interface) {
+                Ok(inode) => inode.into_iter().collect(),
+                // The kernel wouldn't say: read everything, as for a whole table.
+                Err(_) => return super::conntrack::Owners::read_since(since).pid(proto, local, remote),
+            }
+        };
+        inodes.into_iter().find_map(|inode| self.holder(inode, |i| owners_since(since).get(&i).copied())).unwrap_or(0)
+    }
+
+    /// The process holding the socket `inode`; `scan` looks through all of them.
+    fn holder(&mut self, inode: u64, scan: impl FnOnce(u64) -> Option<u32>) -> Option<u32> {
+        if let Some((pid, fd)) = self.held.get(&inode)
+            && socket_inode(fd) == Some(inode)
+        {
+            return Some(*pid);
+        }
+        if self.ownerless.get(&inode).is_some_and(|at| at.elapsed() < OWNERLESS) {
+            return None;
+        }
+        let found = self.recent.iter().find_map(|&pid| Some((pid, held_by(pid, inode)?)));
+        let Some((pid, fd)) = found.or_else(|| scan(inode).map(|pid| (pid, held_by(pid, inode).unwrap_or_default()))) else {
+            self.ownerless.retain(|_, at| at.elapsed() < OWNERLESS);
+            self.ownerless.insert(inode, Instant::now());
+            return None;
+        };
+        self.recent.retain(|p| *p != pid);
+        self.recent.push_front(pid);
+        self.recent.truncate(RECENT);
+        if self.held.len() >= REMEMBERED {
+            self.held.clear();
+        }
+        self.held.insert(inode, (pid, fd));
+        Some(pid)
+    }
+}
+
+/// The UDP sockets a packet may belong to, best match first: the one connected to its other end, then those waiting on
+/// its local address, then on every address. Sockets of the kernel itself (inode 0, such as WireGuard's) have no program.
+fn udp_candidates(sockets: &[Sock], local: SocketAddr, remote: SocketAddr) -> Vec<u64> {
+    let (local, remote) = (plain(local), plain(remote));
+    let mut found: Vec<(u8, u64)> = sockets
+        .iter()
+        .rev()
+        .filter(|s| s.inode != 0 && s.local.port() == local.port())
+        .filter_map(|s| {
+            let (l, r) = (plain(s.local), plain(s.remote));
+            let rank = match (r.port(), l.ip()) {
+                (1.., _) => (l == local && r == remote).then_some(0),
+                (0, ip) if ip == local.ip() => Some(1),
+                (0, ip) if ip.is_unspecified() => Some(if ip.is_ipv4() { 2 } else { 3 }),
+                _ => None,
+            }?;
+            Some((rank, s.inode))
+        })
+        .collect();
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|f| f.1).collect()
+}
+
+/// The TCP socket a packet belongs to: its connection's, or else the one listening for it. None when there is none.
+fn tcp_inode(local: SocketAddr, remote: SocketAddr, interface: u32) -> Result<Option<u64>, String> {
+    if let Some(inode) = lookup_tcp(local, remote, interface)?.filter(|i| *i != 0) {
+        return Ok(Some(inode));
+    }
+    // A finished connection between the same ends (TIME_WAIT, no inode) can hide the listener.
+    let nobody = if local.is_ipv4() { IpAddr::from(Ipv4Addr::UNSPECIFIED) } else { Ipv6Addr::UNSPECIFIED.into() };
+    Ok(lookup_tcp(local, SocketAddr::new(nobody, 0), interface)?.filter(|i| *i != 0))
+}
+
+/// Asks the kernel for one TCP socket by its addresses. This reads one hash bucket, where a dump walks the whole table.
+fn lookup_tcp(local: SocketAddr, remote: SocketAddr, interface: u32) -> Result<Option<u64>, String> {
+    let reply = ask_diag(&diag_request(SOCK_DIAG_BY_FAMILY, 1 /* NLM_F_REQUEST */, 6, local, remote, interface))?;
+    if reply.get(4..6) == Some(&NLMSG_ERROR.to_ne_bytes()[..]) {
+        return match diag_error(&reply) {
+            Some(code) if code == -libc::ENOENT => Ok(None),
+            code => Err(format!("can't look up a connection ({code:?})")),
+        };
+    }
+    super::etw::sockdiag::parse(&reply).0.first().map(|s| Some(s.inode)).ok_or_else(|| "unreadable answer about a connection".into())
 }
 
 fn has_remote(s: &Sock) -> bool {
@@ -312,14 +430,17 @@ pub fn end_udp(local: SocketAddr, remote: SocketAddr) -> Result<(), String> {
     crate::daemon::request(std::path::Path::new(crate::daemon::CLIENT_SOCKET), "conn.kill", params).map(|_| ())
 }
 
+const SOCK_DIAG_BY_FAMILY: u16 = 20;
 const SOCK_DESTROY: u16 = 21;
+const NLMSG_ERROR: u16 = 2;
 
-/// The kernel's request to close one socket: a netlink header and an `inet_diag_req_v2` naming it.
-fn destroy_request(proto: u8, local: SocketAddr, remote: SocketAddr) -> Vec<u8> {
+/// A request about one socket: a netlink header and an `inet_diag_req_v2` naming it. Interface 0 matches sockets that
+/// aren't bound to one.
+fn diag_request(kind: u16, flags: u16, proto: u8, local: SocketAddr, remote: SocketAddr, interface: u32) -> Vec<u8> {
     let mut m = Vec::with_capacity(72);
     m.extend_from_slice(&72u32.to_ne_bytes());
-    m.extend_from_slice(&SOCK_DESTROY.to_ne_bytes());
-    m.extend_from_slice(&5u16.to_ne_bytes()); // NLM_F_REQUEST | NLM_F_ACK
+    m.extend_from_slice(&kind.to_ne_bytes());
+    m.extend_from_slice(&flags.to_ne_bytes());
     m.extend_from_slice(&[0; 8]);
     m.extend_from_slice(&[if local.is_ipv4() { 2 } else { 10 }, proto, 0, 0]);
     m.extend_from_slice(&u32::MAX.to_ne_bytes()); // any state
@@ -333,31 +454,49 @@ fn destroy_request(proto: u8, local: SocketAddr, remote: SocketAddr) -> Vec<u8> 
         }
         m.extend_from_slice(&bytes);
     }
-    m.extend_from_slice(&[0; 4]); // any interface
+    m.extend_from_slice(&interface.to_ne_bytes());
     m.extend_from_slice(&[0xff; 8]); // INET_DIAG_NOCOOKIE
     m
 }
 
-/// Closes the socket with exactly these addresses, as the kernel lists them. Needs `CAP_NET_ADMIN`.
-fn destroy_socket(proto: u8, local: SocketAddr, remote: SocketAddr) -> Result<(), String> {
-    let request = destroy_request(proto, local, remote);
+/// The kernel's request to close one socket.
+fn destroy_request(proto: u8, local: SocketAddr, remote: SocketAddr) -> Vec<u8> {
+    diag_request(SOCK_DESTROY, 5 /* NLM_F_REQUEST | NLM_F_ACK */, proto, local, remote, 0)
+}
+
+/// Sends one `sock_diag` request and returns the kernel's answer, which is at least a netlink header and four bytes.
+fn ask_diag(request: &[u8]) -> Result<Vec<u8>, String> {
+    let mut reply = vec![0u8; 4096];
     // SAFETY: plain socket calls on an fd closed before returning; the buffers outlive each call.
-    let code = unsafe {
+    let (n, failed) = unsafe {
         let fd = libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 4 /* NETLINK_SOCK_DIAG */);
         if fd < 0 {
             return Err(format!("can't reach the kernel ({})", std::io::Error::last_os_error()));
         }
-        let mut reply = [0u8; 256];
         let sent = libc::send(fd, request.as_ptr().cast(), request.len(), 0);
         let n = if sent < 0 { -1 } else { libc::recv(fd, reply.as_mut_ptr().cast(), reply.len(), 0) };
         let failed = std::io::Error::last_os_error();
         libc::close(fd);
-        if n < 20 {
-            return Err(format!("the kernel didn't answer ({failed})"));
-        }
-        i32::from_ne_bytes([reply[16], reply[17], reply[18], reply[19]])
+        (n, failed)
     };
-    if code == 0 { Ok(()) } else { Err(format!("couldn't end the connection ({})", std::io::Error::from_raw_os_error(-code))) }
+    if n < 20 {
+        return Err(format!("the kernel didn't answer ({failed})"));
+    }
+    reply.truncate(n as usize);
+    Ok(reply)
+}
+
+/// The code in an `NLMSG_ERROR` answer: 0 or a negative errno.
+fn diag_error(reply: &[u8]) -> Option<i32> {
+    Some(i32::from_ne_bytes(reply.get(16..20)?.try_into().ok()?))
+}
+
+/// Closes the socket with exactly these addresses, as the kernel lists them. Needs `CAP_NET_ADMIN`.
+fn destroy_socket(proto: u8, local: SocketAddr, remote: SocketAddr) -> Result<(), String> {
+    match diag_error(&ask_diag(&destroy_request(proto, local, remote))?).unwrap_or(0) {
+        0 => Ok(()),
+        code => Err(format!("couldn't end the connection ({})", std::io::Error::from_raw_os_error(-code))),
+    }
 }
 
 fn plain(a: SocketAddr) -> SocketAddr {
@@ -442,6 +581,85 @@ mod tests {
         let target = std::fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
         let inode: u64 = target.to_str().unwrap().trim_start_matches("socket:[").trim_end_matches(']').parse().unwrap();
         assert_eq!(owners_since(Instant::now()).get(&inode), Some(&std::process::id()));
+    }
+
+    /// Finds an owner, panicking if that takes reading every process.
+    fn without_a_scan(f: &mut Finder, inode: u64) -> Option<u32> {
+        f.holder(inode, |_| panic!("read every process"))
+    }
+
+    fn inode_of(s: &impl std::os::fd::AsRawFd) -> u64 {
+        socket_inode(Path::new(&format!("/proc/self/fd/{}", s.as_raw_fd()))).unwrap()
+    }
+
+    #[test]
+    fn every_process_is_read_only_for_a_program_not_seen_lately() {
+        let (me, mut f) = (std::process::id(), Finder::default());
+        let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert_eq!(f.holder(inode_of(&first), |_| Some(me)), Some(me));
+        assert_eq!(without_a_scan(&mut f, inode_of(&first)), Some(me));
+        // Another socket of the same program.
+        let second = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert_eq!(without_a_scan(&mut f, inode_of(&second)), Some(me));
+        // One nobody holds is looked for once, not for every packet.
+        assert_eq!(f.holder(1, |_| None), None);
+        assert_eq!(without_a_scan(&mut f, 1), None);
+    }
+
+    #[test]
+    fn a_remembered_owner_is_checked_before_it_is_used() {
+        let (me, mut f) = (std::process::id(), Finder::default());
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Closed or reused since: the descriptor remembered is now another socket's.
+        f.held.insert(1, (me, PathBuf::from(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&l)))));
+        assert_eq!(f.holder(1, |_| Some(7)), Some(7));
+    }
+
+    #[test]
+    fn a_packets_own_tcp_socket_is_found() {
+        for host in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(l) = std::net::TcpListener::bind(host) else { continue };
+            let c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+            let (here, there) = (c.local_addr().unwrap(), c.peer_addr().unwrap());
+            assert_eq!(tcp_inode(here, there, 0), Ok(Some(inode_of(&c))));
+            // A first packet from elsewhere belongs to the listener.
+            assert_eq!(tcp_inode(there, SocketAddr::new(here.ip(), 1), 0), Ok(Some(inode_of(&l))));
+            assert_eq!(Finder::default().owner(6, here, there, 0, Instant::now()), std::process::id());
+            // Nobody listens on port 1.
+            assert_eq!(tcp_inode(SocketAddr::new(here.ip(), 1), there, 0), Ok(None));
+        }
+    }
+
+    #[test]
+    fn an_ipv4_connection_to_an_ipv6_listener_is_found() {
+        let Ok(l) = std::net::TcpListener::bind("[::]:0") else { return };
+        let port = l.local_addr().unwrap().port();
+        assert_eq!(tcp_inode(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port), "127.0.0.1:1".parse().unwrap(), 0), Ok(Some(inode_of(&l))));
+    }
+
+    #[test]
+    fn a_udp_packets_sockets_are_ranked() {
+        let sock = |local: &str, remote: &str, inode| Sock { local: local.parse().unwrap(), remote: remote.parse().unwrap(), state: 7, inode };
+        let sockets = [
+            sock("[::]:5353", "[::]:0", 1),
+            sock("0.0.0.0:5353", "0.0.0.0:0", 2),
+            sock("10.0.0.2:5353", "0.0.0.0:0", 3),
+            sock("10.0.0.2:5353", "1.1.1.1:53", 4),
+            sock("10.0.0.2:5353", "9.9.9.9:53", 5),
+            sock("10.0.0.9:5353", "0.0.0.0:0", 6),
+            sock("0.0.0.0:51820", "0.0.0.0:0", 0),
+        ];
+        let find = |l: &str, r: &str| udp_candidates(&sockets, l.parse().unwrap(), r.parse().unwrap());
+        assert_eq!(find("10.0.0.2:5353", "1.1.1.1:53"), [4, 3, 2, 1]);
+        assert_eq!(find("224.0.0.251:5353", "10.0.0.7:5353"), [2, 1]);
+        assert!(find("10.0.0.2:51820", "8.8.8.8:51820").is_empty(), "the kernel's own socket has no program");
+        assert!(find("10.0.0.2:1900", "10.0.0.7:1900").is_empty());
+    }
+
+    #[test]
+    fn a_udp_sockets_program_is_found() {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert_eq!(Finder::default().owner(17, s.local_addr().unwrap(), "127.0.0.1:9".parse().unwrap(), 0, Instant::now()), std::process::id());
     }
 
     #[test]
