@@ -20,25 +20,37 @@ fn key_path() -> PathBuf {
 
 /// The key, created on first use. `None` when it can't be read or written, or its permissions are too open.
 fn load_key(path: &Path) -> Option<[u8; 32]> {
-    if let Ok(meta) = std::fs::metadata(path) {
-        // A key other users can read protects nothing.
-        if meta.permissions().mode() & 0o077 != 0 {
-            return None;
-        }
-        let bytes = std::fs::read(path).ok()?;
-        return bytes.try_into().ok();
+    match read_key(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        read => return read.ok(),
     }
-    std::fs::create_dir_all(path.parent()?).ok()?;
+    create_key(path).ok()?;
+    // Whoever created it, the file now holds the one key everyone uses.
+    read_key(path).ok()
+}
+
+fn read_key(path: &Path) -> std::io::Result<[u8; 32]> {
+    // A key other users can read protects nothing.
+    if std::fs::metadata(path)?.permissions().mode() & 0o077 != 0 {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    std::fs::read(path)?.try_into().map_err(|_| std::io::ErrorKind::InvalidData.into())
+}
+
+/// Puts a new key at `path`, unless another thread or process got there first. The key is written to a file of its own
+/// and then linked into place, so nobody can read it half-written, and an existing key is never replaced.
+fn create_key(path: &Path) -> std::io::Result<()> {
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(dir)?;
     let mut key = [0u8; 32];
     OsRng.fill_bytes(&mut key);
-    // create_new: if two starts race, one wins and the other reads the winner's key.
-    match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
-        Ok(mut f) => {
-            f.write_all(&key).ok()?;
-            Some(key)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => load_key(path),
-        Err(_) => None,
+    let tmp = dir.join(format!("secret.key.{:016x}.tmp", OsRng.next_u64()));
+    let made =
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(&key).and_then(|()| f.sync_all())).and_then(|()| std::fs::hard_link(&tmp, path));
+    let _ = std::fs::remove_file(&tmp);
+    match made {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        made => made,
     }
 }
 
@@ -104,5 +116,40 @@ mod tests {
         protect_with(&key, b"x").unwrap();
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(protect_with(&key, b"x").is_none());
+    }
+
+    #[test]
+    fn a_first_use_race_ends_with_one_key() {
+        for round in 0..50 {
+            let key = temp_key(&format!("race{round}"));
+            let start = std::sync::Barrier::new(16);
+            let sealed: Vec<_> = std::thread::scope(|s| {
+                let racers: Vec<_> = (0..16)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            protect_with(&key, b"token")
+                        })
+                    })
+                    .collect();
+                racers.into_iter().map(|r| r.join().unwrap()).collect()
+            });
+            for data in sealed {
+                assert_eq!(unprotect_with(&key, &data.expect("sealed")).as_deref(), Some(&b"token"[..]));
+            }
+            let dir = key.parent().unwrap();
+            assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1, "temporary files left behind");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_damaged_key_file_is_kept() {
+        let key = temp_key("damaged");
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        std::fs::write(&key, b"short").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(protect_with(&key, b"x").is_none());
+        assert_eq!(std::fs::read(&key).unwrap(), b"short");
     }
 }
