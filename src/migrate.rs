@@ -49,8 +49,11 @@ fn move_user_data() {
 }
 
 /// Everything in the old Program Files folder but the driver (see `driver::retire_old_folder`) moves over, except
-/// the old exe, which goes. Returns true when only the driver, or nothing, is left.
+/// the old exe, which goes. Returns true when only the driver, or nothing, is left, or the folder never existed.
 fn move_program_files(old: &Path) -> bool {
+    if std::fs::symlink_metadata(old).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return true;
+    }
     let new = admin_dir();
     let _ = std::fs::create_dir_all(&new);
     for e in std::fs::read_dir(old).into_iter().flatten().flatten() {
@@ -122,6 +125,12 @@ pub fn run() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pc_that_never_had_the_old_name_counts_as_moved() {
+        let missing = std::env::temp_dir().join(format!("rustwarden-no-legacy-{}", std::process::id()));
+        assert!(move_program_files(&missing));
+    }
 
     #[test]
     fn merge_keeps_what_the_new_folder_has() {

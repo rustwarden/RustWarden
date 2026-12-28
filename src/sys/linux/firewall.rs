@@ -109,6 +109,11 @@ pub fn adopt_rule(old_name: &str, new_name: &str, group: &str) -> Result<(), Str
     ask("fw.adopt", json!({ "old": old_name, "new": new_name, "group": group }))
 }
 
+/// Whether the firewall can hold a rule for this program: any path will do here (Windows refuses some).
+pub fn accepts_program(_path: &str) -> bool {
+    true
+}
+
 pub fn add_rule(spec: &RuleSpec) -> Result<(), String> {
     ask("fw.add", json!({ "rule": spec }))
 }

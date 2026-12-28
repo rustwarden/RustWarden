@@ -147,7 +147,16 @@ fn rules_where(keep: impl Fn(&INetFwRule) -> bool) -> Result<(Vec<Rule>, usize),
     Ok((ours, total))
 }
 
+/// Whether Windows Firewall can hold a rule for this program. It refuses any path with a `~` in it, short (8.3) name or not,
+/// with "The parameter is incorrect"; installers often run from such a folder (`%TEMP%\~nsu3.tmp\Un.exe`).
+pub fn accepts_program(path: &str) -> bool {
+    !path.contains('~')
+}
+
 pub fn add_rule(spec: &RuleSpec) -> Result<(), String> {
+    if let Some(program) = spec.program.as_deref().filter(|p| !accepts_program(p)) {
+        return Err(format!("Windows Firewall can't have a rule for {program}: it doesn't accept a path with \"~\" in it"));
+    }
     let p = policy()?;
     let rules = rules(&p)?;
     let rule: INetFwRule = unsafe { CoCreateInstance(&NetFwRule, None, CLSCTX_INPROC_SERVER) }.map_err(|e| err("Can't create a firewall rule", e))?;
@@ -359,6 +368,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_path_with_a_tilde_is_refused_before_windows_sees_it() {
+        assert!(accepts_program(r"C:\Program Files (x86)\App\app.exe"));
+        assert!(!accepts_program(r"C:\Users\me\AppData\Local\Temp\~nsu3.tmp\Un.exe"));
+        assert!(!accepts_program(r"C:\PROGRA~1\App\app.exe"));
+    }
 
     #[test]
     fn active_profile_check() {

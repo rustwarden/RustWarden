@@ -1187,7 +1187,8 @@ impl FwController {
         })();
         if let Err(e) = result {
             let _ = self.end_block_all();
-            return Err(format!("Block All could not be turned on and was undone: {e}"));
+            let mode = if ask { FirewallMode::AskToConnect } else { FirewallMode::BlockAll };
+            return Err(format!("{} could not be turned on and was undone: {e}", mode.label()));
         }
         Ok(())
     }
@@ -1211,7 +1212,8 @@ impl FwController {
         Ok(())
     }
 
-    /// Paths of installed programs RustWarden has seen on the network.
+    /// Paths of installed programs RustWarden has seen on the network. One the firewall can't hold a rule for is left out,
+    /// so that it alone goes without access rather than keep Prompt from turning on.
     fn known_programs(&self) -> Vec<String> {
         let Ok(db) = self.shared.open_db() else { return Vec::new() };
         let apps = db.apps().unwrap_or_default();
@@ -1223,6 +1225,7 @@ impl FwController {
         apps.into_iter()
             .filter(|a| {
                 !a.path.is_empty()
+                    && firewall::accepts_program(&a.path)
                     && a.service.is_empty()
                     && a.missing_since.is_none()
                     && a.last_seen >= since

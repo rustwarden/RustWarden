@@ -177,7 +177,9 @@ fn main() -> eframe::Result {
         _ => {}
     }
     // Settings, history, rules and the service from before the rename to RustWarden; true: the service has opened the new window.
-    if shots.is_none() && migrate::run() {
+    // On a thread of its own: it edits firewall rules through COM, which makes its thread multithreaded for good, and the
+    // window then can't open on that thread (winit's OleInitialize needs a single-threaded one and panics).
+    if shots.is_none() && std::thread::spawn(migrate::run).join().unwrap_or(false) {
         return Ok(());
     }
     // Safeguard whichever way we got here (service, hand-elevated, `--elevated` restart): only one window per session.
