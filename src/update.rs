@@ -160,7 +160,6 @@ pub static PROGRESS: AtomicU32 = AtomicU32::new(0);
 pub fn install(rel: &Release) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let new = exe.with_extension("exe.new");
-    let old = exe.with_extension("exe.old");
     let dir = exe.parent().ok_or("RustWarden's folder is unknown")?;
 
     let wanted = download_sha(&rel.sha_url, &rel.sig_url, &rel.version)?;
@@ -172,22 +171,29 @@ pub fn install(rel: &Release) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(&new);
         return Err(e);
     }
+    swap_in(&new, &exe)?;
+    Ok(exe)
+}
 
+/// Puts `new` in place of `exe`, which may be running: it is renamed to `.old`, and [`cleanup`] removes it later.
+#[cfg(windows)]
+pub fn swap_in(new: &Path, exe: &Path) -> Result<(), String> {
+    let old = exe.with_extension("exe.old");
     // A leftover `.old` that is still locked (the service runs from it) can be renamed but not deleted; move it aside, `cleanup` removes it later.
     if old.exists() && std::fs::remove_file(&old).is_err() {
         let aside = exe.with_extension(format!("exe.old{}", crate::clock::now_unix()));
         if let Err(e) = std::fs::rename(&old, &aside) {
-            let _ = std::fs::remove_file(&new);
+            let _ = std::fs::remove_file(new);
             return Err(format!("Could not move the previous update's .exe.old aside ({e})"));
         }
     }
-    std::fs::rename(&exe, &old).map_err(|e| format!("Could not replace the running exe ({e}). Run RustWarden as administrator if it is installed in Program Files."))?;
-    if let Err(e) = std::fs::rename(&new, &exe) {
-        let _ = std::fs::rename(&old, &exe);
-        let _ = std::fs::remove_file(&new);
+    std::fs::rename(exe, &old).map_err(|e| format!("Could not replace the running exe ({e}). Run RustWarden as administrator if it is installed in Program Files."))?;
+    if let Err(e) = std::fs::rename(new, exe) {
+        let _ = std::fs::rename(&old, exe);
+        let _ = std::fs::remove_file(new);
         return Err(format!("Could not put the new exe in place ({e})"));
     }
-    Ok(exe)
+    Ok(())
 }
 
 /// Saves `url` as `dir/name`, keeping [`PROGRESS`] up to date against its published `size`.
@@ -515,6 +521,24 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(fetch_package(&rel, &dir).unwrap(), latest);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn swapping_in_a_new_exe_keeps_the_old_one_aside() {
+        let dir = std::env::temp_dir().join(format!("rustwarden-swap-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (new, exe) = (dir.join("App.exe.new"), dir.join("App.exe"));
+        std::fs::write(&exe, "1").unwrap();
+        std::fs::write(&new, "2").unwrap();
+        swap_in(&new, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "2");
+        assert_eq!(std::fs::read_to_string(dir.join("App.exe.old")).unwrap(), "1");
+        assert!(!new.exists());
+        // Nothing to put in place: the exe that was there stays.
+        assert!(swap_in(&new, &exe).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "2");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

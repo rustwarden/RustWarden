@@ -213,13 +213,35 @@ unsafe fn remove_service(scm: SC_HANDLE) {
     }
 }
 
+/// Whether the installed service runs `exe`.
+fn service_runs(exe: &Path) -> bool {
+    let mut c = quiet("sc");
+    c.args(["qc", SERVICE]);
+    c.output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&exe.to_string_lossy().to_lowercase()))
+}
+
+/// A stopping service ends every process with its exe's name, so also an installer that has that name.
+fn ended_with_service(me: &Path, installed: &Path) -> bool {
+    match (me.file_name(), installed.file_name()) {
+        (Some(a), Some(b)) => a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase(),
+        _ => false,
+    }
+}
+
 /// Elevated: replaces the service with one that runs the installed exe (copying this exe there first
-/// when it is elsewhere), then starts it.
+/// when it is elsewhere), then starts it. When stopping the service would end this process halfway, it only
+/// swaps the exe, as an update does, and leaves the restart to a helper.
 pub fn install_elevated() -> Result<(), String> {
     use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
     use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = installed_exe()?;
+    if me != exe && exe.exists() && ended_with_service(&me, &exe) && service_runs(&exe) {
+        let new = exe.with_extension("exe.new");
+        std::fs::copy(&me, &new).map_err(|e| e.to_string())?;
+        crate::update::swap_in(&new, &exe)?;
+        return if stop_start_service() { Ok(()) } else { Err("The service couldn't be restarted".into()) };
+    }
     let e = |e: windows::core::Error| e.to_string();
     unsafe {
         let scm = OpenSCManagerW(windows::core::PCWSTR::null(), windows::core::PCWSTR::null(), SC_MANAGER_ALL_ACCESS).map_err(e)?;
@@ -889,6 +911,13 @@ fn launch_gui(hidden: bool) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_installer_named_like_the_service_exe_ends_with_it() {
+        let installed = Path::new(r"C:\Program Files\RustWarden\RustWarden.exe");
+        assert!(ended_with_service(Path::new(r"C:\Users\me\Downloads\rustwarden.exe"), installed));
+        assert!(!ended_with_service(Path::new(r"C:\Users\me\Downloads\RustWarden (1).exe"), installed));
+    }
 
     #[test]
     fn reads_the_version_built_into_an_exe() {
