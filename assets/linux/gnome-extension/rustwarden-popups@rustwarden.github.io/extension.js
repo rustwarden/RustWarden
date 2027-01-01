@@ -141,7 +141,7 @@ export default class RustWardenPopups extends Extension {
         // application id arrives after the window does, so wait for it on the others instead of listening to
         // everything they do for as long as they live.
         const signals = [[window, window.connect('unmanaged', () => this._forget(window))]];
-        this._windows.set(window, {signals, actor: null, actorId: 0, placing: false});
+        this._windows.set(window, {signals, actor: null, actorId: 0, placing: false, later: 0, giveBack: false});
         if (window.get_wm_class() === APP_ID) {
             this._listen(window);
         } else {
@@ -159,7 +159,27 @@ export default class RustWardenPopups extends Extension {
         if (!entry || entry.placing)
             return;
         entry.placing = true;
-        const place = () => this._place(window);
+        // Never restack from inside one of the window's own signals. Raising a window there can make GNOME
+        // show and focus it half way through, which is where GNOME Shell crashed. Wait for the next frame instead.
+        const place = () => {
+            this._dontTakeFocus(window, entry);
+            if (entry.later)
+                return;
+            entry.later = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+                entry.later = 0;
+                if (this._windows?.get(window) !== entry)
+                    return GLib.SOURCE_REMOVE;
+                this._place(window);
+                // The title came too late to stop it taking the keyboard, so hand that back to the window before it.
+                if (entry.giveBack && window.has_focus()) {
+                    const workspace = global.workspace_manager.get_active_workspace();
+                    global.display.get_tab_list(Meta.TabList.NORMAL, workspace).find(other => other !== window && !other.minimized)
+                        ?.focus(global.get_current_time());
+                }
+                entry.giveBack = false;
+                return GLib.SOURCE_REMOVE;
+            });
+        };
         // The title and size can arrive after the window does, and the size only once it has drawn.
         entry.signals.push(
             [window, window.connect('notify::title', place)],
@@ -173,6 +193,11 @@ export default class RustWardenPopups extends Extension {
         if (actor) {
             entry.actor = actor;
             entry.actorId = actor.connect('first-frame', place);
+            // Nothing left to disconnect once the actor is gone.
+            actor.connect('destroy', () => {
+                entry.actor = null;
+                entry.actorId = 0;
+            });
         }
         place();
     }
@@ -183,6 +208,9 @@ export default class RustWardenPopups extends Extension {
         this._windows.delete(window);
         if (!entry)
             return;
+        if (entry.later)
+            global.compositor.get_laters().remove(entry.later);
+        entry.later = 0;
         for (const [source, id] of entry.signals) {
             try {
                 source.disconnect(id);
@@ -197,6 +225,15 @@ export default class RustWardenPopups extends Extension {
             } catch (_e) {
                 // Disposed.
             }
+        }
+    }
+
+    // GNOME doesn't give a new utility window the keyboard, but it can still be clicked or reached with
+    // Alt+Tab. Only for the popups: RustWarden's main window has no place in its title.
+    _dontTakeFocus(window, entry) {
+        if (PLACE.test(window.get_title() ?? '') && window.get_window_type() !== Meta.WindowType.UTILITY) {
+            entry.giveBack = window.has_focus();
+            window.set_type?.(Meta.WindowType.UTILITY);
         }
     }
 
@@ -216,8 +253,11 @@ export default class RustWardenPopups extends Extension {
         const clamp = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
         const x = clamp(horizontal === 'R' ? area.x + area.width - frame.width - Number(side) : area.x + Number(side), area.x, area.x + area.width - frame.width);
         const y = clamp(vertical === 'B' ? area.y + area.height - frame.height - Number(edge) : area.y + Number(edge), area.y, area.y + area.height - frame.height);
-        window.make_above();
-        window.stick();
+        // Only when needed, since every make_above() also raises the window.
+        if (!window.is_above())
+            window.make_above();
+        if (!window.is_on_all_workspaces())
+            window.stick();
         if (frame.x !== x || frame.y !== y)
             window.move_frame(true, x, y);
     }
